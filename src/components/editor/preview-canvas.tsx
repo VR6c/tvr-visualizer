@@ -30,7 +30,6 @@ export default function PreviewCanvas() {
   const isPlaying = useEditor((s) => s.isPlaying);
   const isExporting = useEditor((s) => s.isExporting);
   const loop = useEditor((s) => s.loop);
-  const selectedClipIds = useEditor((s) => s.selectedClipIds);
   const previewQuality = useEditor((s) => s.previewQuality);
 
   // Keep latest values in refs for the rAF loop (avoids re-creating the loop)
@@ -309,11 +308,6 @@ export default function PreviewCanvas() {
           className="max-h-full max-w-full rounded-md border border-zinc-800 shadow-lg shadow-black/40"
           aria-label="Video preview"
         />
-        {!selectedClipIds.length && (
-          <div className="pointer-events-none absolute bottom-4 left-1/2 hidden -translate-x-1/2 rounded-full border border-zinc-800 bg-zinc-900/90 px-3 py-1 text-[10px] text-zinc-500 sm:block">
-            Select a clip, then drag on canvas to reposition
-          </div>
-        )}
       </div>
 
       {/* Transport bar */}
