@@ -1,0 +1,388 @@
+================================================================================
+SOFTWARE REQUIREMENTS SPECIFICATION (SRS)
+TVR-Visualizer — Personal Multi-Track Video Editor & Audio Visualizer Studio
+================================================================================
+Version:          1.2
+Date:             November 30, 2026
+Deployment Scope: Personal / Single-User Static Web App & PWA (Next.js Export)
+================================================================================
+
+1. INTRODUCTION
+--------------------------------------------------------------------------------
+1.1 Purpose
+This Software Requirements Specification (SRS) defines the functional,
+non-functional, architectural, deployment, and interface requirements for
+TVR-Visualizer: a browser-based, personal-use Multi-Track Video Editor and
+Real-Time Audio Visualizer Studio. The application combines CapCut-inspired
+multi-track timeline editing, keyframe animation, clip transitions, procedural
+visual effects, color grading, and 10-band parametric EQ / frequency shaping
+with an FFT audio-reactive visualizer engine and local browser video export.
+
+1.2 Scope
+The application runs 100% client-side in modern desktop and mobile browsers and
+builds to a purely static bundle (`out/`) via Next.js static export with zero
+backend server, zero API routes, zero database, and zero user authentication.
+All media assets stay local on the user's device and are persisted optionally
+in browser IndexedDB. An optional local AI service bridge interface is
+included for users running a separate local Docker/HTTP service
+(`http://localhost:8000`) for stem separation and lyric transcription.
+
+1.3 Definitions & Acronyms
+- AudioWorklet: Web Audio API thread for custom low-latency DSP processing
+- CDN:          Content Delivery Network (static edge hosting)
+- CORS:         Cross-Origin Resource Sharing
+- DSP:          Digital Signal Processing
+- EQ:           Equalizer (10-band peaking BiquadFilterNode shaping)
+- FFT:          Fast Fourier Transform (AnalyserNode frequency/time data)
+- IndexedDB:    Browser object store (via `idb`) for projects and media blobs
+- MediaRecorder: Browser MediaStream recording API for MP4/WebM export
+- PWA:          Progressive Web App (installable standalone web app)
+
+
+2. OVERALL DESCRIPTION
+--------------------------------------------------------------------------------
+2.1 Product Perspective
+TVR-Visualizer operates as a standalone client-rendered web application and
+installable PWA (`ssr: false`) using a Zero-Upload Local Architecture:
+- Hosting & Delivery: Static Next.js export (`output: "export"`, `out/`) served
+  over HTTPS by any static host (e.g., Vercel or local static server), with
+  no server runtime or upload payload limits.
+- Audio Pipeline: Web Audio API (`AudioContext` for live playback and export
+  audio routing, `OfflineAudioContext` for built-in demo beat synthesis) +
+  10-band peaking `BiquadFilterNode` EQ + keyframed sweep `BiquadFilterNode` +
+  granular `AudioWorklet` pitch shifter (`/pitch-worklet.js`).
+- Graphics Pipeline: HTML5 Canvas 2D multi-layer compositor (`compositor.ts`)
+  and procedural visualizer engine (`visualizer.ts`) rendering bottom-up across
+  stacked tracks with per-clip transforms, transitions, color grading, and FX.
+- Export Pipeline: Offscreen Canvas 2D rendering combined with
+  `canvas.captureStream(fps)` and `AudioEngine.streamDest` encoded locally via
+  `MediaRecorder` into `.mp4` or `.webm` files.
+
+2.2 User Characteristics
+- Primary User: Single creator editing music videos, beat visualizers,
+  lyric/remix videos, podcasts, and social clips (`16:9`, `9:16`, `1:1`, `4:5`,
+  or custom dimensions) locally without cloud uploads or watermarks.
+
+2.3 Operating & Hosting Environment
+- Build & Hosting: Static site built with `npm run build` (`next build` with
+  `output: "export"` outputting to `out/`). HTTPS (or `localhost`) is required
+  for Service Worker PWA registration and `AudioWorklet` module loading.
+- Supported Browsers: Modern Chromium-based browsers (Chrome, Edge, Brave) and
+  Safari supporting Canvas 2D, Web Audio API, `AudioWorklet`, IndexedDB, and
+  `MediaRecorder`.
+- Responsive Viewport Modes:
+  - Desktop (`>= 1280px` width): 3-column resizable workspace (Media Bin |
+    Preview + Timeline | Inspector) + bottom Status Bar.
+  - Tablet / Landscape Phone (`768-1279px` width, or height `< 480px`):
+    left icon rail + vertical Preview/Timeline split with slide-over Media and
+    Inspector sheets + Status Bar.
+  - Compact / Mobile Portrait (`< 768px` width and height `>= 480px`):
+    single-view workspace with bottom navigation bar (`Media`, `Preview`,
+    `Timeline`, `Edit`) and safe-area inset handling.
+- Optional Local Service: User-hosted local Docker/HTTP AI bridge (e.g.,
+  Demucs + Faster-Whisper) defaulting to `http://localhost:8000` with CORS
+  enabled for the frontend origin.
+
+
+3. SYSTEM ARCHITECTURE & SIGNAL FLOW
+--------------------------------------------------------------------------------
+[Static Host / Edge CDN (HTTPS)] ---> Serves Static Next.js Export (`out/`) & PWA
+                                            │
+                                            ▼ (100% Client-Side Execution)
+[Local Files (MP4, MOV, WebM, MP3, WAV, FLAC, PNG, JPG, TTF/OTF/WOFF2, SRT/LRC/VTT)]
+                         │
+        ┌────────────────┴────────────────┐
+        ▼                                 ▼
+[Media / Font / Lyric Loader]    [Web Audio DSP Graph (AudioEngine)]
+  - HTMLVideo / HTMLImage          ├─ BufferSource (playbackRate speed)
+  - FontFace registration          ├─ AudioWorklet (`tvr-pitch-shifter`)
+  - SRT/LRC/VTT parser             ├─ 10-Band Peaking EQ (BiquadFilters)
+  - Peak waveform + beat flux      ├─ Keyframed Sweep Filter
+        │                          ├─ Clip Gain + Fade In / Fade Out
+        │                          └─ Master Gain
+        │                               ├─▶ AudioDestination (Speakers)
+        │                               ├─▶ MediaStreamDestination (Export)
+        │                               └─▶ AnalyserNode (FFT 512..8192)
+        │                                       │
+        ▼                                       ▼
++-------------------------------------------------------------------------------+
+|               Canvas 2D Multi-Layer Compositor (Bottom-Up Track Stack)        |
+|  - Video / Image Clips (Transform, Flip, Circle Crop, Color Grade, FX)        |
+|  - Audio-Reactive Visualizers (6 Presets, Band-Isolated FFT Sampling)         |
+|  - Text & Synced Lyric Clips (Fonts, Gradients, Stroke, Shadow, Pill BG)      |
+|  - Clip Transitions (Cross Dissolve, Fade Black, Zoom In/Out, Whip Pan,Glitch)|
++-------------------------------------------------------------------------------+
+                                         │
+                        ┌────────────────┴────────────────┐
+                        ▼                                 ▼
+              [Live Preview Canvas]               [Video Exporter]
+                (rAF + Audio Clock)               (captureStream + MediaRecorder)
+                                                          │
+                                                          ▼
+                                             [Local .MP4 / .WEBM Download]
+
+
+4. FUNCTIONAL REQUIREMENTS
+--------------------------------------------------------------------------------
+4.1 Project, Asset, Demo & PWA Management
+- FR-1.1 Project Creation & Settings: The user shall configure project name,
+  aspect ratio presets (`16:9` 1920x1080, `9:16` 1080x1920, `1:1` 1080x1080,
+  `4:5` 1080x1350) or custom dimensions (`240-4096` px per side), frame rate
+  (`24`, `30`, `60` fps), timeline duration (auto-extending to fit clips), and
+  canvas background color.
+- FR-1.2 Zero-Upload Local Media Bin: The user shall import local video
+  (`.mp4`, `.mov`, `.webm`, `.m4v`, `.mkv`), audio (`.mp3`, `.wav`, `.flac`,
+  `.ogg`, `.m4a`, `.aac`, `.aiff`, `.opus`), image (`.png`, `.jpg`, `.jpeg`,
+  `.webp`, `.gif`, `.avif`, `.bmp`), font (`.ttf`, `.otf`, `.woff`, `.woff2`),
+  and lyric (`.srt`, `.lrc`, `.vtt`) files via drag-and-drop or file pickers
+  without uploading files to any server.
+- FR-1.3 Project Persistence & Portability: The system shall autosave project
+  state and binary video/audio/image blobs to IndexedDB (`tvr-visualizer` DB,
+  `projects` and `blobs` object stores), support saving/loading/deleting local
+  project slots, and support exporting/importing portable `.json` project files
+  (`format: "tvr-visualizer-project"`).
+- FR-1.4 Built-In Demo Tools: The media bin shall provide a one-click
+  "Demo beat" generator (`OfflineAudioContext` 24s 120 BPM WAV beat) and a
+  one-click "Load VFX Demo Scene" ("Pyramids & Paradox - VFX Demo" combining
+  `/demo/pyramids-bg.jpg`, `lyricRing` preset, gradient title text, and beat).
+- FR-1.5 Installable PWA: The app shall include `public/manifest.webmanifest`,
+  app icons (`192x192`, `512x512`, maskable `512x512`), and `public/sw.js`
+  (network-first caching for same-origin GET assets in production).
+
+4.2 Multi-Track Timeline & Core Video Editing
+- FR-2.1 Multi-Track Stacking & Layer Order: The timeline shall support four
+  track types (`video`, `visualizer`, `text`, `audio`). Top-to-bottom UI order
+  maps inversely to bottom-up render order, with track reordering controls
+  (`Bring to Front`, `Bring Forward`, `Send Backward`, `Send to Back`) keeping
+  visual tracks grouped above audio tracks.
+- FR-2.2 Clip & Track Operations: The user shall add, drag across compatible
+  tracks, trim start/end handles, split at playhead (`S`), ripple delete,
+  duplicate (`Cmd/Ctrl+D`), multi-select, and delete (`Delete`/`Backspace`)
+  clips; tracks shall support mute, solo (for audio scheduling), lock,
+  visibility toggle, and removal when empty.
+- FR-2.3 Magnetic Snapping, Beat Markers & Undo/Redo: Clips shall snap to `0s`,
+  the playhead, adjacent clip start/end edges, and mapped audio beat markers.
+  Undo/redo history (up to 100 steps via Zundo) supports `Cmd/Ctrl+Z`,
+  `Cmd/Ctrl+Shift+Z` / `Cmd/Ctrl+Y`, and gesture-paused slider/drag updates.
+- FR-2.4 Transform & Layout: Visual clips shall support keyframed Position X/Y
+  (`-100%..100%`), Scale (`10%..400%`), Rotation (`-360..360 deg`), Opacity
+  (`0..100%`), direct canvas drag-to-reposition, Flip Horizontal/Vertical, and
+  Crop (`none`, `rect`, `circle`).
+- FR-2.5 Keyframe Animation: Numeric properties (`x`, `y`, `scale`, `rotation`,
+  `opacity`, `cutoffHz`) shall support per-timestamp keyframes with selectable
+  interpolation curves (`linear`, `easeIn`, `easeOut`, `easeInOut`).
+- FR-2.6 Speed & Transitions: Media clips shall support playback speed
+  (`0.1x` to `10x`). Visual clips shall support configurable IN/OUT transitions
+  (`0.1s` to `2.0s`): `Cross Dissolve` (IN from previous clip), `Fade to Black`,
+  `Zoom In`, `Zoom Out`, `Whip Pan`, and deterministic `Glitch`.
+
+4.3 Audio Editing & Frequency Shaping Tools
+- FR-3.1 Waveform, Volume & Fades: Audio and video clips shall display downsampled
+  peak waveforms, support gain (`-60 dB` to `+12 dB`), fade-in / fade-out
+  (`0s` to `10s`), track mute/solo, and master volume/mute controls.
+- FR-3.2 10-Band Parametric Equalizer (EQ): Audio-bearing clips shall provide a
+  10-band peaking `BiquadFilterNode` EQ (`32 Hz`, `64 Hz`, `125 Hz`, `250 Hz`,
+  `500 Hz`, `1 kHz`, `2 kHz`, `4 kHz`, `8 kHz`, `16 kHz`) with `-18 dB` to
+  `+18 dB` gain per band and presets (`Flat`, `Bass Boost`, `Vocal Clarity`,
+  `Telephone`).
+- FR-3.3 Sweep Filters: Clips shall support `lowpass`, `highpass`, `bandpass`,
+  and `notch` `BiquadFilterNode` filters with keyframeable cutoff frequency
+  (`20 Hz` to `20,000 Hz`) and resonance `Q` (`0.1` to `18`).
+- FR-3.4 Independent Pitch Shift: A granular `AudioWorklet` processor
+  (`tvr-pitch-shifter` in `/public/pitch-worklet.js`) shall shift pitch from
+  `-12` to `+12` semitones independently of clip playback speed.
+- FR-3.5 Auto Beat & Transient Detection: Imported audio/video audio buffers
+  shall be analyzed using low-pass onset energy flux (`detectBeats`) to place
+  beat markers on the timeline and snap targets.
+
+4.4 Real-Time Audio Visualizer Engine
+- FR-4.1 Visualizer Presets: The engine shall provide 6 Canvas 2D presets:
+  1. `bars` (Spectrum Bars with count, spacing, corner radius, cap dots, mirror)
+  2. `radial` (Radial Ring with rotation speed, inner glow pulse, optional mirror)
+  3. `waveform` (Smooth Quadratic / Oscilloscope Waveform: `line`, `filled`, `mirror`)
+  4. `particles` (Beat-Reactive Particle Field with 20-600 particles & shockwave)
+  5. `mesh3d` (3D Perspective Wireframe Terrain Mesh with scrolling FFT history)
+  6. `lyricRing` (Lyric Ring Remix VFX: glowing ring, scrolling ring text,
+     FFT spikes, adaptive beat flash, and rising fire embers)
+- FR-4.2 Frequency Band Isolation: Visualizer clips shall sample logarithmic FFT
+  buckets strictly within `[minHz, maxHz]` (`20 Hz` to `20,000 Hz`) with presets
+  (`Full Mix`, `Kick / Bass`, `Low-Mid`, `Vocals`, `Hi-Hats`, `Custom`) without
+  modifying the audible master audio mix.
+- FR-4.3 Physics & Styling Controls: Visualizer clips shall configure FFT size
+  (`512`, `1024`, `2048`, `4096`), attack/decay smoothing (`0.0` to `0.99`),
+  sensitivity (`0.1` to `3.0`), 3-stop colors + palette presets (`Sunset`,
+  `Violet`, `Ember`, `Mint`), glow (`0..1`), fill opacity (`0.1..1`), and blend
+  modes (`source-over`, `screen`, `lighter`, `overlay`).
+- FR-4.4 Audio-Reactive Property Binding: Video/Image and Text clips shall
+  support binding frequency band energy (`bandMinHz`, `bandMaxHz`, `amount`) to
+  dynamic scale pulse reactions.
+
+4.5 Visual Effects, Color Grading & Text/Lyrics
+- FR-5.1 Visual FX: Clips shall support Glow, Blur (`0..20 px`), Vignette, Film
+  Grain, VHS Scanlines, Chromatic Aberration (video/image), and Audio-Gated
+  Camera Shake (video/image and text, with `shakeAudioGate` threshold).
+- FR-5.2 Color Grading: Clips shall support Brightness (`0..200%`), Contrast
+  (`0..200%`), Saturation (`0..200%`), Hue (`-180..180 deg`), and Temperature
+  (`-100..100` on video/image clips).
+- FR-5.3 Typography & Synced Lyrics: Text clips shall support built-in and
+  imported custom fonts, size (`12..240 px`), bold/italic, alignment
+  (`left`, `center`, `right`), solid or 2-stop gradient fill, stroke outline,
+  drop shadow, rounded background pill, and automatic timeline clip generation
+  from `.srt`, `.lrc`, and `.vtt` lyric files.
+
+4.6 Video Export Engine
+- FR-6.1 Export Configuration: Users shall configure output resolution (`720p`,
+  `1080p`, `1440p`, `4K / 2160p`), frame rate (`24`, `30`, `60` fps), video
+  bitrate (`2` to `40` Mbps), and container format (`Auto`, `MP4 (H.264)`,
+  `WebM (VP9)`).
+- FR-6.2 Capture & Muxing Pipeline: Export renders frames to an offscreen
+  resolution-scaled Canvas 2D context synchronized with live `AudioEngine` mix
+  output via `canvas.captureStream(fps)` + `MediaStreamAudioDestinationNode`
+  and encodes through `MediaRecorder`, downloading the output file locally.
+- FR-6.3 Progress & Cancellation: The export dialog displays estimated file
+  size, completion percentage, frame count, elapsed/remaining time, and a
+  Cancel button that halts recording and stops audio playback.
+
+4.7 Optional Local AI Bridge
+- FR-7.1 Local AI Endpoints: When enabled by the user in the Inspector AI tab,
+  the frontend communicates directly with a configurable local HTTP service
+  (default `http://localhost:8000`, stored in `localStorage`) supporting:
+  - `GET /health` for connection status (`Connected` / `Offline` / `Unknown`)
+  - `POST /stems` for stem separation requests on selected audio assets
+  - `POST /transcribe` for audio transcription returning SRT payloads that are
+    automatically parsed and added to the media bin as a lyrics asset.
+
+
+5. NON-FUNCTIONAL & DEPLOYMENT REQUIREMENTS
+--------------------------------------------------------------------------------
+- NFR-1 Responsive Studio Performance: Preview rendering runs in a single
+  `requestAnimationFrame` loop synchronized to `AudioEngine.now()` during
+  playback, capping preview canvas resolution at 1600px on the longest edge.
+- NFR-2 Privacy & Zero Backend Dependency: All editing, DSP, visualization,
+  autosave, and export execute entirely on the client device with zero media
+  uploads and zero backend/database infrastructure in the repository.
+- NFR-3 Resource Cleanup: Removed assets and clips cleanly release cached video
+  elements (`AudioEngine.disposeAsset`), image elements (`disposeImageCache`),
+  visualizer clip state (`disposeVisualizerState`), and IndexedDB blobs.
+- NFR-4 Static Hosting Compatibility: All routes and assets are statically
+  exportable via `next build` (`output: "export"`), requiring only static file
+  hosting over HTTPS (for PWA Service Worker and `AudioWorklet`).
+
+
+6. STATIC BUILD & HOSTING CONFIGURATION (`next.config.ts`)
+--------------------------------------------------------------------------------
+- `next.config.ts` configures:
+  - `output: "export"` (generates static HTML/JS/CSS bundle in `out/`)
+  - `images: { unoptimized: true }`
+- `package.json` scripts:
+  - `"dev": "next dev"`
+  - `"build": "next build"`
+  - `"lint": "eslint ."`
+- No server runtime (`standalone`), no `/api` routes, no database (`Prisma` /
+  `SQLite`), and no reverse-proxy configuration exist in the project.
+
+
+7. CORE DATA SCHEMA (TYPESCRIPT REFERENCE — `src/lib/editor/types.ts`)
+--------------------------------------------------------------------------------
+export type TrackType = 'video' | 'visualizer' | 'text' | 'audio';
+export type AssetKind = 'video' | 'audio' | 'image' | 'font' | 'lyrics';
+export type Easing = 'linear' | 'easeIn' | 'easeOut' | 'easeInOut';
+export type Fps = 24 | 30 | 60;
+
+export interface Project {
+  id: string;
+  name: string;
+  width: number;
+  height: number;
+  fps: Fps;
+  durationSec: number;
+  bgColor: string;
+  tracks: Track[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface Track {
+  id: string;
+  type: TrackType;
+  name: string;
+  muted: boolean;
+  solo: boolean;
+  locked: boolean;
+  visible: boolean;
+  clips: TimelineClip[];
+}
+
+export interface TimelineClip {
+  id: string;
+  trackId: string;
+  assetId?: string;
+  type: TrackType;
+  name: string;
+  startSec: number;
+  durationSec: number;
+  inPointSec: number;
+  speed: number;
+  transform: Transform;
+  dsp?: AudioDSP;
+  visualizer?: VisualizerConfig;
+  text?: TextConfig;
+  fx?: ClipFX;
+  audioReactive?: AudioReactiveBinding;
+  transitionIn?: ClipTransition;
+  transitionOut?: ClipTransition;
+}
+
+export interface VisualizerConfig {
+  preset: 'bars' | 'radial' | 'waveform' | 'particles' | 'mesh3d' | 'lyricRing';
+  minHz: number;
+  maxHz: number;
+  fftSize: 512 | 1024 | 2048 | 4096;
+  smoothing: number;
+  sensitivity: number;
+  barCount: number;
+  barSpacing: number;
+  cornerRadius: number;
+  colors: string[];
+  glow: number;
+  blendMode: 'source-over' | 'screen' | 'lighter' | 'overlay';
+  mirrored: boolean;
+  lineWidth: number;
+  waveStyle: 'line' | 'filled' | 'mirror';
+  particleCount: number;
+  rotationSpeed: number;
+  fillOpacity: number;
+  ringText: string;
+  ringRadiusPct: number;
+  ringSpinSec: number;
+  beatFlash: number;
+  ringSpikes: number;
+  ringEmbers: number;
+}
+
+export interface KeyframedValue {
+  defaultValue: number;
+  keyframes: Array<{
+    timeSec: number;
+    value: number;
+    easing: Easing;
+  }>;
+}
+
+
+8. ACTUAL TECHNOLOGY STACK
+--------------------------------------------------------------------------------
+- Hosting & Build:      Static Site Export (`next build` -> `out/`), HTTPS CDN
+- Frontend Framework:   Next.js 16 (App Router, `output: "export"`) + React 19
+                        + TypeScript 5 + Tailwind CSS v4 + shadcn/ui (Radix UI)
+- UI Utilities:         lucide-react + sonner + react-resizable-panels
+- State & History:      Zustand + Zundo (`temporal` middleware, 100-step limit)
+- Audio DSP & Pitch:    Web Audio API (`AudioContext`, `OfflineAudioContext`,
+                        `BiquadFilterNode`, `AnalyserNode`) + custom granular
+                        `AudioWorklet` (`/public/pitch-worklet.js`)
+- Graphics & Visuals:   HTML5 Canvas 2D Multi-Layer Compositor & Visualizer Engine
+- Video Export:         Canvas `captureStream()` + `MediaStreamAudioDestinationNode`
+                        + `MediaRecorder`
+- Local Storage:        IndexedDB via `idb` + portable `.json` project files
+- Optional AI Bridge:   External user-hosted HTTP service (`http://localhost:8000`)
+================================================================================
