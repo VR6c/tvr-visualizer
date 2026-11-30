@@ -101,7 +101,7 @@ export default function ProjectSettings() {
                 onClick={() => setSize(p.w, p.h)}
                 className={`flex flex-col items-center gap-1 rounded-md border p-2 text-[10px] transition ${
                   isActive
-                    ? 'border-violet-500 bg-violet-500/10 text-zinc-100'
+                    ? 'border-brand-500 bg-brand-500/10 text-zinc-100'
                     : 'border-zinc-800 text-zinc-400 hover:border-zinc-600 hover:text-zinc-200'
                 }`}
               >
@@ -109,7 +109,7 @@ export default function ProjectSettings() {
                   <span
                     aria-hidden="true"
                     className={`block rounded-sm ${p.h > p.w ? 'h-10' : 'w-10'} ${
-                      isActive ? 'bg-violet-400/70' : 'bg-zinc-600'
+                      isActive ? 'bg-brand-400/70' : 'bg-zinc-600'
                     }`}
                     style={{ aspectRatio: `${p.w} / ${p.h}` }}
                   />
@@ -121,7 +121,7 @@ export default function ProjectSettings() {
           <div
             aria-hidden="true"
             className={`flex flex-col items-center gap-1 rounded-md border p-2 text-[10px] ${
-              !activePreset ? 'border-violet-500 bg-violet-500/10 text-zinc-100' : 'border-zinc-800 text-zinc-400'
+              !activePreset ? 'border-brand-500 bg-brand-500/10 text-zinc-100' : 'border-zinc-800 text-zinc-400'
             }`}
           >
             <span className="flex h-10 w-10 items-center justify-center">
@@ -237,7 +237,7 @@ export default function ProjectSettings() {
                 style={{ backgroundColor: c }}
                 className={`h-7 w-7 rounded-md border transition [@media(pointer:coarse)]:h-9 [@media(pointer:coarse)]:w-9 ${
                   isActive
-                    ? 'border-violet-500 ring-1 ring-violet-500'
+                    ? 'border-brand-500 ring-1 ring-brand-500'
                     : 'border-zinc-700 hover:border-zinc-500'
                 }`}
               />

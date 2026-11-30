@@ -141,7 +141,7 @@ export default function AIBridgePanel() {
     <div className="space-y-4 text-sm">
       {/* Info */}
       <Alert className="border-zinc-800 bg-zinc-900/60 text-zinc-300">
-        <Server className="h-4 w-4 text-violet-400" aria-hidden="true" />
+        <Server className="h-4 w-4 text-brand-400" aria-hidden="true" />
         <AlertTitle className="text-xs font-medium text-zinc-200">Local AI bridge</AlertTitle>
         <AlertDescription className="text-[11px] leading-4 text-zinc-400">
           Connect a local Docker service (Demucs + Faster-Whisper) to split stems and auto-transcribe
@@ -180,7 +180,7 @@ export default function AIBridgePanel() {
       {/* Separate stems */}
       <section className="space-y-2 rounded-lg border border-zinc-800 bg-zinc-900/60 p-3">
         <div className="flex items-center gap-1.5 text-xs font-medium text-zinc-200">
-          <Split className="h-3.5 w-3.5 text-fuchsia-400" aria-hidden="true" />
+          <Split className="h-3.5 w-3.5 text-brand-300" aria-hidden="true" />
           Separate stems
         </div>
         <Select value={selected?.id ?? ''} onValueChange={setSelectedAssetId}>
@@ -213,7 +213,7 @@ export default function AIBridgePanel() {
       {/* Transcribe lyrics */}
       <section className="space-y-2 rounded-lg border border-zinc-800 bg-zinc-900/60 p-3">
         <div className="flex items-center gap-1.5 text-xs font-medium text-zinc-200">
-          <Mic className="h-3.5 w-3.5 text-violet-400" aria-hidden="true" />
+          <Mic className="h-3.5 w-3.5 text-brand-400" aria-hidden="true" />
           Transcribe lyrics
         </div>
         <Button

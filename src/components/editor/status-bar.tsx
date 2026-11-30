@@ -33,7 +33,7 @@ export default function StatusBar() {
       </span>
       <span className="hidden shrink-0 xl:inline">Zoom {Math.round(pxPerSec)}px/s</span>
       <span className="ml-auto flex shrink-0 items-center gap-1.5">
-        <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-violet-500" />
+        <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-brand-500" />
         <span>Saved</span>
       </span>
     </footer>

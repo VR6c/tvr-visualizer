@@ -16,7 +16,7 @@ import Timeline from './timeline';
 type TabletPanel = 'media' | 'inspector';
 
 const RAIL_BUTTON_ACTIVE =
-  'bg-violet-500/10 text-violet-300 ring-1 ring-inset ring-violet-500/40';
+  'bg-brand-500/10 text-brand-300 ring-1 ring-inset ring-brand-500/40';
 const RAIL_BUTTON_INACTIVE = 'text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100';
 
 function RailButton({
@@ -89,7 +89,7 @@ export default function TabletShell() {
             <Panel defaultSize={55} minSize={25}>
               <PreviewCanvas />
             </Panel>
-            <PanelResizeHandle className="h-1 bg-zinc-800/60 transition-colors hover:bg-violet-600/50" />
+            <PanelResizeHandle className="h-1 bg-zinc-800/60 transition-colors hover:bg-brand-600/50" />
             <Panel defaultSize={45} minSize={25}>
               <Timeline />
             </Panel>

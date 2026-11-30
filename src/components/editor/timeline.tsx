@@ -1,7 +1,7 @@
 'use client';
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { ComponentType, DragEvent as ReactDragEvent, PointerEvent as ReactPointerEvent, ReactNode } from 'react';
+import type { ComponentType, KeyboardEvent as ReactKeyboardEvent, DragEvent as ReactDragEvent, PointerEvent as ReactPointerEvent, ReactNode } from 'react';
 import {
   Activity,
   ArrowLeftToLine,
@@ -99,6 +99,7 @@ const PRESET_LABELS: Record<VisualizerPreset, string> = {
   waveform: 'Waveform',
   particles: 'Particles',
   mesh3d: '3D Mesh',
+  lyricRing: 'Lyric Ring',
 };
 
 const EMPTY_PEAKS: number[] = [];
@@ -227,26 +228,51 @@ const WaveformCanvas = memo(function WaveformCanvas({
 /* ------------------------------------------------------------------ */
 
 function PlayheadLine({ pxPerSec, headerW }: { pxPerSec: number; headerW: number }) {
-  const playhead = useEditor((s) => s.playhead);
+  const ref = useRef<HTMLDivElement | null>(null);
+  // Position is written straight to the DOM (no React render) so it stays in lockstep with scroll-follow
+  useEffect(() => {
+    const place = (playhead: number, px: number) => {
+      if (ref.current) ref.current.style.left = `${headerW + playhead * px}px`;
+    };
+    const st = useEditor.getState();
+    place(st.playhead, st.pxPerSec);
+    return useEditor.subscribe((s) => place(s.playhead, s.pxPerSec));
+  }, [pxPerSec, headerW]);
   return (
-    <div
-      className="pointer-events-none absolute inset-y-0 z-30 w-0"
-      style={{ left: headerW + playhead * pxPerSec }}
-    >
+    <div ref={ref} className="pointer-events-none absolute inset-y-0 z-30 w-0">
       <div className="absolute inset-y-0 w-[2px] -translate-x-1/2 bg-rose-500" />
       <div className="absolute top-0 size-0 -translate-x-1/2 border-x-[5px] border-t-[7px] border-x-transparent border-t-rose-500" />
     </div>
   );
 }
 
+/** Arrow/Home/End move focus between enabled toolbar controls (WAI-ARIA toolbar pattern). */
+function onToolbarKeyDown(e: ReactKeyboardEvent<HTMLDivElement>) {
+  const target = e.target as HTMLElement;
+  if (target.getAttribute('role') === 'slider') return; // sliders own their arrow keys
+  const keys = ['ArrowLeft', 'ArrowRight', 'Home', 'End'];
+  if (!keys.includes(e.key)) return;
+  const items = Array.from(
+    e.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled), [role="slider"]')
+  );
+  const i = items.indexOf(target);
+  if (i === -1) return;
+  const next =
+    e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1 : (i + (e.key === 'ArrowRight' ? 1 : -1) + items.length) % items.length;
+  e.preventDefault();
+  e.stopPropagation(); // keep the global playhead-nudge shortcut from also firing
+  items[next]?.focus();
+}
+
 function TimeDisplay() {
   const playhead = useEditor((s) => s.playhead);
   const fps = useEditor((s) => s.project.fps);
   return (
-    <div className="ml-auto flex items-center pl-3">
+    <div className="flex h-full shrink-0 items-center border-r border-zinc-800/80 px-3">
       <div
+        role="timer"
         aria-label="Playhead time"
-        className="rounded-md border border-zinc-800 bg-zinc-950 px-2.5 py-1 font-mono text-xs tabular-nums text-zinc-400"
+        className="font-mono text-sm tabular-nums tracking-tight text-brand-300"
       >
         {formatTime(playhead, fps)}
       </div>
@@ -260,22 +286,53 @@ function TimeDisplay() {
 
 const TOOLTIP_CLASSES = 'border-zinc-800 bg-zinc-900 text-xs text-zinc-200';
 
-function ToolButton({ icon: Icon, label, onClick }: { icon: LucideIcon; label: string; onClick: () => void }) {
+const TOOL_BUTTON_BASE =
+  'h-8 w-8 shrink-0 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100 md:h-7 md:w-7 [@media(pointer:coarse)]:h-10 [@media(pointer:coarse)]:w-10';
+
+function TipLabel({ label, shortcut }: { label: string; shortcut?: string }) {
+  return (
+    <span className="flex items-center gap-2">
+      {label}
+      {shortcut ? (
+        <kbd className="rounded border border-zinc-700 bg-zinc-800 px-1 font-mono text-[10px] text-zinc-400">
+          {shortcut}
+        </kbd>
+      ) : null}
+    </span>
+  );
+}
+
+function ToolButton({
+  icon: Icon,
+  label,
+  shortcut,
+  onClick,
+  disabled,
+  danger,
+}: {
+  icon: LucideIcon;
+  label: string;
+  shortcut?: string;
+  onClick: () => void;
+  disabled?: boolean;
+  danger?: boolean;
+}) {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
         <Button
           variant="ghost"
           size="icon"
-          className="h-8 w-8 shrink-0 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100 md:h-7 md:w-7 [@media(pointer:coarse)]:h-10 [@media(pointer:coarse)]:w-10"
+          className={cn(TOOL_BUTTON_BASE, danger && 'hover:bg-red-500/10 hover:text-red-400')}
           onClick={onClick}
+          disabled={disabled}
           aria-label={label}
         >
-          <Icon size={15} />
+          <Icon size={15} aria-hidden="true" />
         </Button>
       </TooltipTrigger>
       <TooltipContent side="bottom" className={TOOLTIP_CLASSES}>
-        {label}
+        <TipLabel label={label} shortcut={shortcut} />
       </TooltipContent>
     </Tooltip>
   );
@@ -300,9 +357,9 @@ function ToolToggle({
           pressed={pressed}
           onPressedChange={onPressedChange}
           aria-label={label}
-          className="h-8 w-8 min-w-8 shrink-0 p-0 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200 data-[state=on]:bg-violet-500/20 data-[state=on]:text-violet-300 md:h-7 md:w-7 md:min-w-7 [@media(pointer:coarse)]:h-10 [@media(pointer:coarse)]:w-10 [@media(pointer:coarse)]:min-w-10"
+          className="h-8 w-8 min-w-8 shrink-0 p-0 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200 data-[state=on]:bg-brand-500/20 data-[state=on]:text-brand-300 md:h-7 md:w-7 md:min-w-7 [@media(pointer:coarse)]:h-10 [@media(pointer:coarse)]:w-10 [@media(pointer:coarse)]:min-w-10"
         >
-          <Icon size={15} />
+          <Icon size={15} aria-hidden="true" />
         </Toggle>
       </TooltipTrigger>
       <TooltipContent side="bottom" className={TOOLTIP_CLASSES}>
@@ -448,7 +505,7 @@ const ClipView = memo(function ClipView({
             <span
               aria-hidden="true"
               title={`Transition in: ${TRANSITION_LABELS[clip.transitionIn.type]}`}
-              className="pointer-events-none absolute left-1 top-1 z-10 flex h-4 w-4 items-center justify-center rounded bg-black/60 text-violet-300"
+              className="pointer-events-none absolute left-1 top-1 z-10 flex h-4 w-4 items-center justify-center rounded bg-black/60 text-brand-300"
             >
               <ArrowRightToLine size={9} />
             </span>
@@ -457,7 +514,7 @@ const ClipView = memo(function ClipView({
             <span
               aria-hidden="true"
               title={`Transition out: ${TRANSITION_LABELS[clip.transitionOut.type]}`}
-              className="pointer-events-none absolute right-1 top-1 z-10 flex h-4 w-4 items-center justify-center rounded bg-black/60 text-violet-300"
+              className="pointer-events-none absolute right-1 top-1 z-10 flex h-4 w-4 items-center justify-center rounded bg-black/60 text-brand-300"
             >
               <ArrowLeftToLine size={9} />
             </span>
@@ -624,6 +681,22 @@ export default function Timeline() {
     };
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
+  }, []);
+
+  /* ------------------ follow playhead during playback ------------- */
+
+  useEffect(() => {
+    // Once the playhead passes mid-viewport, lock it there and scroll the content under it
+    return useEditor.subscribe((s, prev) => {
+      if (!s.isPlaying || s.playhead === prev.playhead || scrubbingRef.current) return;
+      const el = scrollRef.current;
+      if (!el) return;
+      const visibleW = el.clientWidth - headerWRef.current;
+      const playheadX = s.playhead * s.pxPerSec;
+      const target = Math.max(0, playheadX - visibleW / 2);
+      const jumped = Math.abs(playheadX - el.scrollLeft) > visibleW * 2 || playheadX < el.scrollLeft;
+      if (playheadX > visibleW / 2 || jumped) el.scrollLeft = target;
+    });
   }, []);
 
   /* --------------------------- scrubbing ------------------------- */
@@ -874,17 +947,43 @@ export default function Timeline() {
       aria-label="Timeline editor"
       className="flex h-full min-h-0 flex-col overflow-hidden border-t border-zinc-800 bg-zinc-950"
     >
-      {/* Toolbar - horizontally scrollable on narrow screens */}
+      {/* Toolbar: time readout stays pinned; tool groups scroll on narrow screens */}
       <div
-        className={cn(
-          'flex h-10 shrink-0 items-center gap-1 overflow-x-auto border-b border-zinc-800/80 bg-zinc-900/60 px-2',
-          '[&::-webkit-scrollbar]:h-0 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:bg-transparent'
-        )}
+        role="toolbar"
+        aria-label="Timeline tools"
+        onKeyDown={onToolbarKeyDown}
+        className="flex h-10 shrink-0 items-center border-b border-zinc-800/80 bg-zinc-900/60"
       >
-        <ToolButton icon={Scissors} label="Split at playhead" onClick={handleSplit} />
-        <ToolButton icon={Trash2} label="Delete selected" onClick={handleDelete} />
-        <ToolButton icon={Copy} label="Duplicate selected" onClick={handleDuplicate} />
-        <ToolButton icon={ArrowLeftToLine} label="Ripple delete" onClick={handleRipple} />
+        <TimeDisplay />
+        <div
+          className={cn(
+            'flex h-full min-w-0 flex-1 items-center gap-1 overflow-x-auto px-2',
+            'max-md:[mask-image:linear-gradient(to_right,black_calc(100%-20px),transparent)]',
+            '[&::-webkit-scrollbar]:h-0 [scrollbar-width:none]'
+          )}
+        >
+        <ToolButton icon={Scissors} label="Split at playhead" shortcut="S" onClick={handleSplit} />
+        <ToolButton
+          icon={Copy}
+          label="Duplicate selected"
+          shortcut="Ctrl D"
+          onClick={handleDuplicate}
+          disabled={selectedClipIds.length === 0}
+        />
+        <ToolButton
+          icon={ArrowLeftToLine}
+          label="Ripple delete"
+          onClick={handleRipple}
+          disabled={selectedClipIds.length === 0}
+        />
+        <ToolButton
+          icon={Trash2}
+          label="Delete selected"
+          shortcut="Del"
+          danger
+          onClick={handleDelete}
+          disabled={selectedClipIds.length === 0}
+        />
 
         <ToolbarSeparator />
 
@@ -931,23 +1030,42 @@ export default function Timeline() {
 
         <ToolbarSeparator />
 
-        <ToolButton icon={ZoomOut} label="Zoom out" onClick={handleZoomOut} />
-        <Slider
-          value={[pxPerSec]}
-          min={10}
-          max={400}
-          step={1}
-          aria-label="Timeline zoom"
-          className="hidden w-24 shrink-0 md:block [&_[data-slot=slider-range]]:bg-violet-500 [&_[data-slot=slider-thumb]]:size-3 [&_[data-slot=slider-thumb]]:border-violet-400 [&_[data-slot=slider-track]]:bg-zinc-800"
-          onValueChange={(v) => {
-            const st = useEditor.getState();
-            st.setPxPerSec(v[0] ?? st.pxPerSec);
-          }}
-        />
-        <ToolButton icon={ZoomIn} label="Zoom in" onClick={handleZoomIn} />
-        <ToolButton icon={Maximize2} label="Fit project" onClick={handleFit} />
-
-        <TimeDisplay />
+        <div className="ml-auto flex shrink-0 items-center gap-2 pl-2">
+          {/* Zoom stepper: one grouped control instead of four loose icons */}
+          <div role="group" aria-label="Timeline zoom" className="flex items-center rounded-lg border border-zinc-800 bg-zinc-950 p-0.5">
+            <ToolButton icon={ZoomOut} label="Zoom out" shortcut="-" onClick={handleZoomOut} />
+            <Slider
+              value={[pxPerSec]}
+              min={10}
+              max={400}
+              step={1}
+              aria-label="Zoom level"
+              className="mx-2 hidden h-5 w-28 shrink-0 md:flex [&_[data-slot=slider-range]]:bg-brand-400 [&_[data-slot=slider-thumb]]:size-3.5 [&_[data-slot=slider-thumb]]:border-2 [&_[data-slot=slider-thumb]]:border-brand-300 [&_[data-slot=slider-thumb]]:bg-zinc-950 [&_[data-slot=slider-track]]:bg-zinc-700"
+              onValueChange={(v) => {
+                const st = useEditor.getState();
+                st.setPxPerSec(v[0] ?? st.pxPerSec);
+              }}
+            />
+            <ToolButton icon={ZoomIn} label="Zoom in" shortcut="+" onClick={handleZoomIn} />
+          </div>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant="ghost"
+                onClick={handleFit}
+                aria-label="Fit project"
+                className="h-8 shrink-0 gap-1.5 rounded-lg border border-zinc-800 px-2.5 text-xs text-zinc-300 hover:bg-zinc-800 hover:text-zinc-100 md:h-7 [@media(pointer:coarse)]:h-10"
+              >
+                <Maximize2 size={14} aria-hidden="true" />
+                <span className="hidden lg:inline">Fit</span>
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent side="bottom" className={TOOLTIP_CLASSES}>
+              Fit project
+            </TooltipContent>
+          </Tooltip>
+        </div>
+        </div>
       </div>
 
       {/* Scrollable timeline surface */}
@@ -1139,7 +1257,7 @@ export default function Timeline() {
                   className={cn(
                     'relative h-full min-w-0 flex-1 border-b border-zinc-800/60',
                     index % 2 === 0 ? 'bg-zinc-950/60' : 'bg-zinc-900/30',
-                    laneHoverTrackId === track.id && 'bg-violet-500/5 ring-1 ring-inset ring-violet-500/60'
+                    laneHoverTrackId === track.id && 'bg-brand-500/5 ring-1 ring-inset ring-brand-500/60'
                   )}
                   onPointerDown={(e) => {
                     if (e.button === 0 && e.target === e.currentTarget) useEditor.getState().selectClip(null);
@@ -1168,7 +1286,7 @@ export default function Timeline() {
           {/* Snap guide */}
           {snapGuideSec !== null && (
             <div
-              className="pointer-events-none absolute bottom-0 z-[15] w-px bg-violet-400/80"
+              className="pointer-events-none absolute bottom-0 z-[15] w-px bg-brand-400/80"
               style={{ left: headerW + snapGuideSec * pxPerSec, top: RULER_H }}
             />
           )}

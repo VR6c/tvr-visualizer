@@ -1,6 +1,6 @@
 'use client';
 
-import { Asset, ClipTransition, DEFAULT_VISUALIZER, Project, TimelineClip, Track, evalTransform, projectEndSec } from './types';
+import { Asset, ClipFX, ClipTransition, DEFAULT_VISUALIZER, Project, TimelineClip, Track, evalTransform, projectEndSec } from './types';
 import { AudioEngine } from './audio-engine';
 import { renderVisualizer } from './visualizer';
 
@@ -17,6 +17,12 @@ export interface RenderOptions {
   energyProvider?: (minHz: number, maxHz: number) => number;
   /** Wall-clock time for animations (seconds) */
   wallTime?: number;
+  /** Max video drift (seconds) before re-seeking; small values give frame-accurate scrubbing */
+  seekTolerance?: number;
+  /** Live playback: video elements run on their own and are only drift-corrected */
+  playing?: boolean;
+  /** Interactive scrub: never queue a seek while the previous one is still decoding */
+  scrubbing?: boolean;
 }
 
 let grainPattern: CanvasPattern | null = null;
@@ -343,13 +349,26 @@ function drawMediaClip(
     const el = AudioEngine.getVideoEl(asset);
     if (!el || !el.videoWidth) return;
     // Sync playback position with timeline (drift-corrected)
-    const targetSrcTime = clip.inPointSec + (t - clip.startSec) * (clip.speed || 1);
-    if (Math.abs(el.currentTime - targetSrcTime) > 0.12) {
-      try {
-        el.currentTime = Math.max(0, Math.min(targetSrcTime, (asset.durationSec ?? 0) - 0.01));
-      } catch {
-        /* seeking not ready */
+    const targetSrcTime = Math.max(0, Math.min(clip.inPointSec + (t - clip.startSec) * (clip.speed || 1), (asset.durationSec ?? 0) - 0.01));
+    const drift = Math.abs(el.currentTime - targetSrcTime);
+    try {
+      if (opts.playing) {
+        // Let the element decode continuously; only re-seek when it strays from the audio clock
+        el.playbackRate = clip.speed || 1;
+        if (el.paused) {
+          el.currentTime = targetSrcTime;
+          void el.play().catch(() => undefined);
+        } else if (drift > 0.25) {
+          el.currentTime = targetSrcTime;
+        }
+      } else {
+        if (!el.paused) el.pause();
+        if (drift > (opts.seekTolerance ?? 0.12) && !(opts.scrubbing && el.seeking)) {
+          el.currentTime = targetSrcTime;
+        }
       }
+    } catch {
+      /* seeking not ready */
     }
     source = el;
     sw = el.videoWidth;
@@ -685,16 +704,29 @@ function drawVisualizerClip(
   const cfg = clip.visualizer ?? DEFAULT_VISUALIZER;
   const engine = AudioEngine;
   engine.ensureAnalyser(cfg.fftSize);
-  const freq = engine.getFreqData();
-  const time = engine.getTimeData();
+  // Analyser only exists after the first play; until then draw the idle (silent) visualizer
+  const fftSize = Math.max(512, Math.min(8192, cfg.fftSize));
+  const freq = engine.getFreqData() ?? new Uint8Array(fftSize / 2);
+  const time = engine.getTimeData() ?? new Uint8Array(fftSize).fill(128);
   const energy = engine.bandEnergy(cfg.minHz, cfg.maxHz);
 
   const wallTime = opts.wallTime ?? performance.now() / 1000;
   const dt = lastWallTime ? Math.min(0.1, Math.max(0.001, wallTime - lastWallTime)) : 0.016;
   lastWallTime = wallTime;
 
+  const tr = evalTransform(clip.transform, t - clip.startSec);
+  const scalePct = tr.scale / 100;
   const fxFilter = visualFxFilter(clip.fx);
   ctx.save();
+  // Visualizers draw in absolute frame coordinates, so transform about the frame center
+  ctx.translate(
+    project.width / 2 + (tr.x / 100) * (project.width / 2),
+    project.height / 2 + (tr.y / 100) * (project.height / 2)
+  );
+  ctx.rotate((tr.rotation * Math.PI) / 180);
+  ctx.scale((tr.flipH ? -1 : 1) * scalePct, (tr.flipV ? -1 : 1) * scalePct);
+  ctx.translate(-project.width / 2, -project.height / 2);
+  ctx.globalAlpha = tr.opacity / 100;
   if (fxFilter !== 'none') ctx.filter = fxFilter;
   renderVisualizer(ctx, project.width, project.height, {
     clipId: clip.id,

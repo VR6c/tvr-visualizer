@@ -130,6 +130,10 @@ export default function EditorApp() {
         return;
       }
       if (e.key === ' ') {
+        // Let Space activate focused buttons, switches, menu items, etc.
+        if (target?.closest('button, a[href], [role="button"], [role="switch"], [role="checkbox"], [role="menuitem"], [role="slider"], [role="tab"]')) {
+          return;
+        }
         e.preventDefault();
         const transport = (window as unknown as { __tvrTransport?: { togglePlay: () => void } }).__tvrTransport;
         transport?.togglePlay();
@@ -189,7 +193,7 @@ export default function EditorApp() {
         {/* Wait one frame for the viewport mode to avoid a wrong-layout flash. */}
         {viewportMode === null ? (
           <div className="flex h-full items-center justify-center" aria-hidden="true">
-            <div className="h-8 w-8 animate-pulse rounded-lg bg-gradient-to-br from-violet-600 to-fuchsia-600" />
+            <div className="h-8 w-8 animate-pulse rounded-lg bg-brand-600" />
           </div>
         ) : viewportMode === 'compact' ? (
           /* ------------------------ Compact shell ------------------------ */
@@ -209,7 +213,7 @@ export default function EditorApp() {
             <Panel defaultSize={17} minSize={10} maxSize={32} className="border-r border-zinc-800">
               <MediaBin />
             </Panel>
-            <PanelResizeHandle className="w-1 bg-zinc-800/60 transition-colors hover:bg-violet-600/50" />
+            <PanelResizeHandle className="w-1 bg-zinc-800/60 transition-colors hover:bg-brand-600/50" />
 
             {/* Center: preview + timeline */}
             <Panel defaultSize={61} minSize={30}>
@@ -217,14 +221,14 @@ export default function EditorApp() {
                 <Panel defaultSize={52} minSize={20}>
                   <PreviewCanvas />
                 </Panel>
-                <PanelResizeHandle className="h-1 bg-zinc-800/60 transition-colors hover:bg-violet-600/50" />
+                <PanelResizeHandle className="h-1 bg-zinc-800/60 transition-colors hover:bg-brand-600/50" />
                 <Panel defaultSize={48} minSize={25}>
                   <Timeline />
                 </Panel>
               </PanelGroup>
             </Panel>
 
-            <PanelResizeHandle className="w-1 bg-zinc-800/60 transition-colors hover:bg-violet-600/50" />
+            <PanelResizeHandle className="w-1 bg-zinc-800/60 transition-colors hover:bg-brand-600/50" />
             {/* Inspector */}
             <Panel defaultSize={22} minSize={14} maxSize={36}>
               <PropertiesPanel />

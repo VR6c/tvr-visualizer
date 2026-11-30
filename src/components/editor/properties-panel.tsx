@@ -621,7 +621,7 @@ function ClipInspector({ clip }: { clip: TimelineClip }) {
                   <div key={`${k.prop}-${k.timeSec}`} className="flex items-center gap-0.5 rounded bg-zinc-800/80 py-0.5 pl-1 pr-0.5">
                     <button
                       type="button"
-                      className="text-[10px] text-zinc-300 transition-colors hover:text-violet-300"
+                      className="text-[10px] text-zinc-300 transition-colors hover:text-brand-300"
                       onClick={() => setPlayhead(clip.startSec + k.timeSec)}
                     >
                       {k.prop}@{k.timeSec.toFixed(2)}s
@@ -1065,7 +1065,7 @@ function ClipInspector({ clip }: { clip: TimelineClip }) {
                 title={p.name}
                 aria-label={`Apply ${p.name} palette`}
                 onClick={() => updViz({ colors: [...p.colors] })}
-                className="flex items-center gap-1 rounded border border-zinc-700/80 px-1.5 py-1 transition-colors hover:border-violet-500/60 hover:bg-zinc-800/60"
+                className="flex items-center gap-1 rounded border border-zinc-700/80 px-1.5 py-1 transition-colors hover:border-brand-500/60 hover:bg-zinc-800/60"
               >
                 {p.colors.map((c) => (
                   <span key={c} className="size-2.5 rounded-full" style={{ backgroundColor: c }} />
@@ -1459,7 +1459,7 @@ export default function PropertiesPanel() {
           {multi ? (
             <Badge
               variant="outline"
-              className="ml-auto border-violet-500/40 bg-violet-500/10 text-[10px] font-medium text-violet-300"
+              className="ml-auto border-brand-500/40 bg-brand-500/10 text-[10px] font-medium text-brand-300"
             >
               {selectedIds.length} selected
             </Badge>

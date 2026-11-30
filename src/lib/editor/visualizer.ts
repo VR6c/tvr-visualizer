@@ -179,7 +179,7 @@ export function renderVisualizer(ctx: CanvasRenderingContext2D, w: number, h: nu
 
   ctx.save();
   ctx.globalCompositeOperation = cfg.blendMode as GlobalCompositeOperation;
-  ctx.globalAlpha = cfg.fillOpacity;
+  ctx.globalAlpha *= cfg.fillOpacity;
 
   switch (cfg.preset) {
     case 'bars':

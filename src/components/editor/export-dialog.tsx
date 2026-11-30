@@ -256,7 +256,7 @@ export default function ExportDialog() {
             <Progress
               value={Math.min(100, exportProgress * 100)}
               aria-label="Export progress"
-              className="h-2 bg-zinc-800 [&>div]:bg-gradient-to-r [&>div]:from-violet-500 [&>div]:to-fuchsia-500"
+              className="h-2 bg-zinc-800 [&>div]:bg-brand-500"
             />
             <div className="flex items-center justify-between text-xs">
               <span className="font-medium text-zinc-100">{Math.round(exportProgress * 100)}%</span>
@@ -292,7 +292,7 @@ export default function ExportDialog() {
             type="button"
             disabled={isExporting || empty}
             onClick={() => void handleExport()}
-            className="bg-gradient-to-r from-violet-600 to-fuchsia-600 text-white hover:from-violet-500 hover:to-fuchsia-500 [@media(pointer:coarse)]:h-10"
+            className="bg-brand-600 text-white hover:bg-brand-500 [@media(pointer:coarse)]:h-10"
           >
             <Download aria-hidden="true" /> Export
           </Button>

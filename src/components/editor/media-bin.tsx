@@ -81,7 +81,7 @@ function AssetThumb({ asset }: { asset: Asset }) {
       </div>
     );
   }
-  if (asset.kind === 'lyrics') return <Captions className="h-5 w-5 text-violet-300" aria-hidden="true" />;
+  if (asset.kind === 'lyrics') return <Captions className="h-5 w-5 text-brand-300" aria-hidden="true" />;
   if (asset.kind === 'font') return <Type className="h-5 w-5 text-emerald-300" aria-hidden="true" />;
   if (asset.kind === 'image') return <ImageIcon className="h-5 w-5 text-zinc-400" aria-hidden="true" />;
   return <Film className="h-5 w-5 text-zinc-400" aria-hidden="true" />;
@@ -120,7 +120,7 @@ function AssetCard({ asset, selected, onSelect, onAdd, onDelete }: AssetCardProp
       }}
       onDoubleClick={onAdd}
       className={`group relative cursor-grab select-none overflow-hidden rounded-md border bg-zinc-900 transition active:cursor-grabbing ${
-        selected ? 'border-transparent ring-1 ring-violet-500' : 'border-zinc-800 hover:border-zinc-600'
+        selected ? 'border-transparent ring-1 ring-brand-500' : 'border-zinc-800 hover:border-zinc-600'
       }`}
     >
       <div className="relative aspect-video bg-zinc-950">
@@ -324,7 +324,7 @@ export default function MediaBin() {
           the panel width, not the viewport width) */}
       <div
         className={`@container relative min-h-0 flex-1 overflow-y-auto ${SCROLLBAR_CLASSES} ${
-          dndActive ? 'bg-violet-500/5 ring-1 ring-inset ring-violet-500/60' : ''
+          dndActive ? 'bg-brand-500/5 ring-1 ring-inset ring-brand-500/60' : ''
         }`}
         onDragOver={(e) => {
           e.preventDefault();

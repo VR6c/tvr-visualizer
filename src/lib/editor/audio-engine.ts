@@ -27,6 +27,7 @@ class AudioEngineImpl {
   private videoEls = new Map<string, HTMLVideoElement>();
   private playStartTime = 0; // ctx.currentTime when playback started
   private playOffset = 0; // project time at playback start
+  private clockRunning = false; // transport clock; independent of whether any audio source is scheduled
 
   async ensureCtx(): Promise<AudioContext> {
     if (!this.ctx) {
@@ -110,7 +111,7 @@ class AudioEngineImpl {
 
   /** Current project time when playing (derived from audio clock). */
   now(): number {
-    if (!this.ctx || !this.isRunning) return this.playOffset;
+    if (!this.ctx || !this.clockRunning) return this.playOffset;
     return this.playOffset + (this.ctx.currentTime - this.playStartTime);
   }
 
@@ -134,6 +135,9 @@ class AudioEngineImpl {
       }
     }
     this.activeSources = [];
+    this.clockRunning = false;
+    // Video elements are played in sync during playback; halt them with the audio
+    for (const el of this.videoEls.values()) if (!el.paused) el.pause();
   }
 
   /**
@@ -146,6 +150,7 @@ class AudioEngineImpl {
     const now = this.ctx.currentTime;
     this.playStartTime = now;
     this.playOffset = fromSec;
+    this.clockRunning = true;
 
     for (const clip of clips) {
       const asset = assets.find((a) => a.id === clip.assetId);

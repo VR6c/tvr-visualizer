@@ -207,11 +207,11 @@ export default function Header() {
         {/* Logo */}
         <button
           type="button"
-          className="flex shrink-0 items-center gap-2 rounded-md focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-violet-500"
+          className="flex shrink-0 items-center gap-2 rounded-md focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-brand-500"
           aria-label="TVR-Visualizer studio"
           onClick={() => useEditor.getState().setMobileView('preview')}
         >
-          <span className="flex h-6 w-6 items-center justify-center rounded-md bg-gradient-to-br from-violet-600 to-fuchsia-600 shadow-sm">
+          <span className="flex h-6 w-6 items-center justify-center rounded-md bg-brand-600">
             <AudioWaveform className="h-3.5 w-3.5 text-white" aria-hidden="true" />
           </span>
           <span className="hidden text-sm font-semibold tracking-tight text-zinc-100 sm:block">
@@ -229,7 +229,7 @@ export default function Header() {
           value={projectName}
           onChange={(e) => setName(e.target.value)}
           aria-label="Project name"
-          className="h-7 min-w-0 flex-1 rounded-md border border-transparent bg-transparent px-1.5 text-sm font-medium text-zinc-100 shadow-none hover:border-zinc-700 focus-visible:border-violet-500/70 focus-visible:ring-0 sm:w-44 sm:flex-none lg:w-52"
+          className="h-7 min-w-0 flex-1 rounded-md border border-transparent bg-transparent px-1.5 text-sm font-medium text-zinc-100 shadow-none hover:border-zinc-700 focus-visible:border-brand-500/70 focus-visible:ring-0 sm:w-44 sm:flex-none lg:w-52"
         />
 
         {/* Undo / Redo */}
@@ -238,7 +238,7 @@ export default function Header() {
             <Button
               variant="ghost"
               size="icon"
-              className="h-8 w-8 shrink-0 text-zinc-400 hover:text-zinc-100 md:h-7 md:w-7"
+              className="h-9 w-9 shrink-0 text-zinc-400 hover:text-zinc-100 md:h-7 md:w-7"
               onClick={() => undo()}
               aria-label="Undo"
             >
@@ -252,7 +252,7 @@ export default function Header() {
             <Button
               variant="ghost"
               size="icon"
-              className="h-8 w-8 shrink-0 text-zinc-400 hover:text-zinc-100 md:h-7 md:w-7"
+              className="h-9 w-9 shrink-0 text-zinc-400 hover:text-zinc-100 md:h-7 md:w-7"
               onClick={() => redo()}
               aria-label="Redo"
             >
@@ -285,7 +285,7 @@ export default function Header() {
                   onClick={toggleMute}
                   aria-label={muted ? 'Unmute master volume' : 'Mute master volume'}
                 >
-                  {muted ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
+                  {muted ? <VolumeX className="h-4 w-4" aria-hidden="true" /> : <Volume2 className="h-4 w-4" aria-hidden="true" />}
                 </Button>
               </TooltipTrigger>
               <TooltipContent>{muted ? 'Unmute' : 'Mute'}</TooltipContent>
@@ -352,7 +352,7 @@ export default function Header() {
           {/* Export */}
           <Button
             size="sm"
-            className="h-7 gap-1.5 bg-gradient-to-r from-violet-600 to-fuchsia-600 px-3 text-xs font-medium text-white shadow-sm hover:from-violet-500 hover:to-fuchsia-500"
+            className="h-7 gap-1.5 bg-brand-600 px-3 text-xs font-medium text-white hover:bg-brand-500"
             onClick={() => setExportOpen(true)}
           >
             <Clapperboard className="h-3.5 w-3.5" aria-hidden="true" />
@@ -364,7 +364,7 @@ export default function Header() {
         <div className="ml-auto flex shrink-0 items-center gap-1 lg:hidden">
           <Button
             size="sm"
-            className="h-8 gap-1.5 bg-gradient-to-r from-violet-600 to-fuchsia-600 px-2.5 text-xs font-medium text-white shadow-sm hover:from-violet-500 hover:to-fuchsia-500"
+            className="h-8 gap-1.5 bg-brand-600 px-2.5 text-xs font-medium text-white hover:bg-brand-500"
             onClick={() => setExportOpen(true)}
             aria-label="Export video"
           >
@@ -377,7 +377,7 @@ export default function Header() {
               <Button
                 variant="ghost"
                 size="icon"
-                className="h-8 w-8 text-zinc-300 hover:bg-zinc-800 hover:text-zinc-100"
+                className="h-9 w-9 text-zinc-300 hover:bg-zinc-800 hover:text-zinc-100"
                 aria-label="More project actions"
               >
                 <EllipsisVertical className="h-5 w-5" aria-hidden="true" />
@@ -422,7 +422,7 @@ export default function Header() {
                 className="gap-2 text-xs"
                 aria-label={muted ? 'Unmute master volume' : 'Mute master volume'}
               >
-                {muted ? <Volume2 className="h-3.5 w-3.5 text-zinc-400" aria-hidden="true" /> : <VolumeX className="h-3.5 w-3.5 text-zinc-400" aria-hidden="true" />}
+                {muted ? <VolumeX className="h-3.5 w-3.5 text-zinc-400" aria-hidden="true" /> : <Volume2 className="h-3.5 w-3.5 text-zinc-400" aria-hidden="true" />}
                 {muted ? 'Unmute' : 'Mute'}
               </DropdownMenuItem>
             </DropdownMenuContent>

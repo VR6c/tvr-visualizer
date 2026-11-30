@@ -175,6 +175,10 @@ export default function PreviewCanvas() {
         quality: 1,
         energyProvider: (minHz, maxHz) => AudioEngine.bandEnergy(minHz, maxHz),
         wallTime: performance.now() / 1000,
+        // Paused/scrubbing: follow the playhead frame by frame instead of tolerating playback drift
+        seekTolerance: 0.01,
+        playing: playing && !exporting,
+        scrubbing: !playing && !exporting,
       });
       ctx.restore();
     };
@@ -309,7 +313,7 @@ export default function PreviewCanvas() {
               <Button
                 variant="ghost"
                 size="icon"
-                className={`h-9 w-9 sm:h-7 sm:w-7 ${loop ? 'text-violet-400' : 'text-zinc-400'}`}
+                className={`h-9 w-9 sm:h-7 sm:w-7 ${loop ? 'text-brand-400' : 'text-zinc-400'}`}
                 onClick={() => useEditor.getState().setLoop(!loop)}
                 aria-label="Toggle loop"
               >
@@ -327,13 +331,13 @@ export default function PreviewCanvas() {
             </span>
             <span className="rounded border border-zinc-800 bg-zinc-900 px-1.5 py-0.5 font-mono">{project.fps}fps</span>
             {isExporting && (
-              <span className="animate-pulse rounded border border-violet-700/50 bg-violet-500/10 px-1.5 py-0.5 font-mono text-violet-300">
+              <span className="animate-pulse rounded border border-brand-700/50 bg-brand-500/10 px-1.5 py-0.5 font-mono text-brand-300">
                 RENDERING
               </span>
             )}
           </div>
           {isExporting && (
-            <span className="ml-auto animate-pulse rounded border border-violet-700/50 bg-violet-500/10 px-1.5 py-0.5 font-mono text-[10px] text-violet-300 sm:hidden">
+            <span className="ml-auto animate-pulse rounded border border-brand-700/50 bg-brand-500/10 px-1.5 py-0.5 font-mono text-[10px] text-brand-300 sm:hidden">
               RENDERING
             </span>
           )}
@@ -347,7 +351,7 @@ function TimeDisplay({ duration, fps }: { duration: number; fps: number }) {
   const playhead = usePlayhead();
   return (
     <div className="ml-2 flex items-center gap-1 font-mono text-xs" aria-live="off">
-      <span className="rounded border border-zinc-800 bg-zinc-900 px-2 py-0.5 text-violet-300">{formatTime(playhead, fps)}</span>
+      <span className="rounded border border-zinc-800 bg-zinc-900 px-2 py-0.5 text-brand-300">{formatTime(playhead, fps)}</span>
       <span className="text-zinc-600 min-[360px]:inline hidden" aria-hidden="true">/</span>
       <span className="hidden min-[360px]:inline text-zinc-500">{formatTime(duration, fps)}</span>
     </div>
