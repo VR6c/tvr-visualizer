@@ -84,7 +84,7 @@ export const SLOT_LABELS: Record<SlotKey, { label: string; accept: string; hint:
   subject2: { label: 'Second Subject', accept: 'image/*,video/*', hint: 'Optional: reuses the first if empty' },
   cover: { label: 'Cover / Photo', accept: 'image/*', hint: 'Album art or framed photo (square-cropped)' },
   logo: { label: 'Logo', accept: 'image/*', hint: 'PNG with transparency works best' },
-  music: { label: 'Music', accept: 'audio/*,video/*', hint: 'Optional: the project is silent if empty' },
+  music: { label: 'Music', accept: 'audio/*,video/*,.mp3,.wav,.flac,.ogg,.m4a,.aac,.aiff,.opus', hint: 'Optional: the project is silent if empty' },
 };
 
 /* ------------------------------ Helpers ------------------------------ */

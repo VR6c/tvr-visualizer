@@ -354,7 +354,7 @@ export default function MediaBin() {
       <input
         ref={mediaInputRef}
         type="file"
-        accept="video/*,audio/*,image/*"
+        accept="video/*,audio/*,image/*,.mp3,.wav,.flac,.ogg,.m4a,.aac,.aiff,.opus"
         multiple
         className="hidden"
         onChange={onImportInputChange}
