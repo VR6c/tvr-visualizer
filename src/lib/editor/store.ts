@@ -11,6 +11,9 @@ import {
   DEFAULT_VISUALIZER,
   Easing,
   Fps,
+  Keyframe,
+  FxKeyProp,
+  FxKeys,
   KeyframedValue,
   Project,
   TextConfig,
@@ -21,9 +24,14 @@ import {
   VisualizerConfig,
   defaultDSP,
   defaultTransform,
+  evalKeyframed,
+  isFxKeyProp,
 } from './types';
 
 export type TrimEdge = 'start' | 'end';
+
+/** Any value that can carry keyframes: Transform, the audio sweep filter cutoff, or an Effects / Color Grading value. */
+export type KeyframeProp = 'x' | 'y' | 'scale' | 'rotation' | 'opacity' | 'cutoffHz' | FxKeyProp;
 
 /** Layer-stack reorder modes. Index 0 in `project.tracks` is the front-most layer. */
 export type TrackOrderMode = 'front' | 'back' | 'forward' | 'backward';
@@ -158,6 +166,8 @@ export interface EditorState {
   deleteSelected: () => void;
   deleteClips: (clipIds: string[]) => void;
   duplicateSelected: () => void;
+  copySelected: () => void;
+  pasteAtPlayhead: () => void;
   rippleDeleteClip: (clipId: string) => void;
   selectClip: (clipId: string | null, additive?: boolean) => void;
   selectAsset: (assetId: string | null) => void;
@@ -165,19 +175,19 @@ export interface EditorState {
   // ---------- Keyframes ----------
   setKeyframe: (
     clipId: string,
-    prop: 'x' | 'y' | 'scale' | 'rotation' | 'opacity' | 'cutoffHz',
+    prop: KeyframeProp,
     timeSec: number,
     value: number,
     easing?: Easing
   ) => void;
   removeKeyframe: (
     clipId: string,
-    prop: 'x' | 'y' | 'scale' | 'rotation' | 'opacity' | 'cutoffHz',
+    prop: KeyframeProp,
     timeSec: number
   ) => void;
   updateKeyframe: (
     clipId: string,
-    prop: 'x' | 'y' | 'scale' | 'rotation' | 'opacity' | 'cutoffHz',
+    prop: KeyframeProp,
     timeSec: number,
     patch: { timeSec?: number; value?: number; easing?: Easing }
   ) => void;
@@ -228,6 +238,9 @@ function resolveOverlap(track: Track, startSec: number, durationSec: number): nu
   }
   return start;
 }
+
+/** Clips copied with Cmd/Ctrl+C (kept outside the store so it is not part of undo history). */
+let clipClipboard: TimelineClip[] = [];
 
 function createEditorStore() {
   return create<EditorState>()(
@@ -662,17 +675,25 @@ function createEditorStore() {
             if (!clip) return t;
             const localT = timeSec - clip.startSec;
             if (localT <= 0.05 || localT >= clip.durationSec - 0.05) return t;
-            const left: TimelineClip = {
-              ...cloneClipSafe(clip),
-              durationSec: localT,
-            };
-            const right: TimelineClip = {
+            const left: TimelineClip = splitClipKeys(
+              {
+                ...cloneClipSafe(clip),
+                durationSec: localT,
+              },
+              localT,
+              'left'
+            );
+            const right: TimelineClip = splitClipKeys(
+              {
               ...cloneClipSafe(clip),
               id: newId(),
               startSec: clip.startSec + localT,
               durationSec: clip.durationSec - localT,
               inPointSec: clip.inPointSec + localT * clip.speed,
-            };
+              },
+              localT,
+              'right'
+            );
             return { ...t, clips: [...t.clips.filter((c) => c.id !== clipId), left, right] };
           });
           return { project: touch({ ...s.project, tracks }), selectedClipIds: [] };
@@ -730,6 +751,33 @@ function createEditorStore() {
         }));
       },
 
+      copySelected: () => {
+        const s = get();
+        const copied = s.project.tracks.flatMap((t) => t.clips.filter((c) => s.selectedClipIds.includes(c.id)));
+        if (copied.length) clipClipboard = copied.map(cloneClipSafe);
+      },
+
+      pasteAtPlayhead: () => {
+        if (!clipClipboard.length) return;
+        const origin = Math.min(...clipClipboard.map((c) => c.startSec));
+        const newIds: string[] = [];
+        set((st) => {
+          const tracks = st.project.tracks.map((t) => {
+            const pending = clipClipboard.filter((c) => c.trackId === t.id);
+            if (!pending.length || t.locked) return t;
+            const clips = [...t.clips];
+            for (const c of pending) {
+              const startSec = resolveOverlap({ ...t, clips }, st.playhead + (c.startSec - origin), c.durationSec);
+              const copy: TimelineClip = { ...cloneClipSafe(c), id: newId(), startSec };
+              newIds.push(copy.id);
+              clips.push(copy);
+            }
+            return { ...t, clips };
+          });
+          return newIds.length ? { project: touch({ ...st.project, tracks }), selectedClipIds: newIds } : {};
+        });
+      },
+
       rippleDeleteClip: (clipId) => {
         set((s) => {
           let gap = 0;
@@ -777,6 +825,11 @@ function createEditorStore() {
               ...t,
               clips: t.clips.map((c) => {
                 if (c.id !== clipId) return c;
+                if (isFxKeyProp(prop)) {
+                  const fx = c.fx ?? DEFAULT_FX_LOCAL();
+                  const keys = upsertKF(c.fxKeys?.[prop] ?? [], timeSec, value, easing);
+                  return { ...c, fx, fxKeys: { ...c.fxKeys, [prop]: keys } };
+                }
                 if (prop === 'cutoffHz') {
                   if (!c.dsp?.filter) return c;
                   const kv = c.dsp.filter.cutoffHz;
@@ -799,6 +852,13 @@ function createEditorStore() {
               ...t,
               clips: t.clips.map((c) => {
                 if (c.id !== clipId) return c;
+                if (isFxKeyProp(prop)) {
+                  const keys = (c.fxKeys?.[prop] ?? []).filter((k) => Math.abs(k.timeSec - timeSec) > 1e-4);
+                  const { [prop]: _drop, ...rest } = c.fxKeys ?? {};
+                  void _drop;
+                  const fxKeys = keys.length ? { ...rest, [prop]: keys } : rest;
+                  return { ...c, fxKeys: Object.keys(fxKeys).length ? fxKeys : undefined };
+                }
                 if (prop === 'cutoffHz') {
                   if (!c.dsp?.filter) return c;
                   const kv = c.dsp.filter.cutoffHz;
@@ -833,11 +893,19 @@ function createEditorStore() {
                     };
                   }),
                 });
+                if (isFxKeyProp(prop)) {
+                  const cur = c.fxKeys?.[prop];
+                  if (!cur) return c;
+                  const keys = apply({ defaultValue: 0, keyframes: cur }).keyframes.sort((a, b) => a.timeSec - b.timeSec);
+                  return { ...c, fxKeys: { ...c.fxKeys, [prop]: keys } };
+                }
                 if (prop === 'cutoffHz') {
                   if (!c.dsp?.filter) return c;
                   return { ...c, dsp: { ...c.dsp, filter: { ...c.dsp.filter, cutoffHz: apply(c.dsp.filter.cutoffHz) } } };
                 }
-                return { ...c, transform: { ...c.transform, [prop]: apply(c.transform[prop]) } };
+                const next = apply(c.transform[prop]);
+                next.keyframes.sort((a, b) => a.timeSec - b.timeSec);
+                return { ...c, transform: { ...c.transform, [prop]: next } };
               }),
             })),
           }),
@@ -872,6 +940,8 @@ function createEditorStore() {
     }),
     {
       limit: 100,
+      // Playhead / selection / view changes leave the snapshot identical; don't record them as undo steps
+      equality: (past, current) => JSON.stringify(past) === JSON.stringify(current),
       partialize: (state) => {
         // Only persist undoable data (deep-cloned to freeze snapshots)
         const snap = JSON.parse(JSON.stringify({ project: state.project, assets: state.assets.map(stripRuntime) }));
@@ -915,6 +985,41 @@ function DEFAULT_FX_LOCAL() {
   };
 }
 
+/** Cuts a keyframe list at clip-relative `cutT`, pinning the boundary value so each half keeps its look. */
+function splitKFs(kfs: Keyframe[], cutT: number, side: 'left' | 'right'): Keyframe[] {
+  if (kfs.length === 0) return kfs;
+  const boundary: Keyframe = {
+    timeSec: cutT,
+    value: evalKeyframed({ defaultValue: kfs[0].value, keyframes: kfs }, cutT),
+    easing: kfs.find((k) => k.timeSec > cutT)?.easing ?? 'linear',
+  };
+  const hasAtCut = kfs.some((k) => Math.abs(k.timeSec - cutT) < 1e-4);
+  if (side === 'left') {
+    const keep = kfs.filter((k) => k.timeSec <= cutT + 1e-4).map((k) => ({ ...k }));
+    return hasAtCut || !kfs.some((k) => k.timeSec > cutT) ? keep : [...keep, boundary];
+  }
+  const keep = kfs.filter((k) => k.timeSec >= cutT - 1e-4).map((k) => ({ ...k, timeSec: Math.max(0, k.timeSec - cutT) }));
+  return hasAtCut || !kfs.some((k) => k.timeSec < cutT) ? keep : [{ ...boundary, timeSec: 0 }, ...keep];
+}
+
+function splitClipKeys(clip: TimelineClip, cutT: number, side: 'left' | 'right'): TimelineClip {
+  const tr = clip.transform;
+  const split = (kv: KeyframedValue): KeyframedValue => ({ ...kv, keyframes: splitKFs(kv.keyframes, cutT, side) });
+  const out: TimelineClip = {
+    ...clip,
+    transform: { ...tr, x: split(tr.x), y: split(tr.y), scale: split(tr.scale), rotation: split(tr.rotation), opacity: split(tr.opacity) },
+  };
+  if (clip.dsp?.filter) {
+    out.dsp = { ...clip.dsp, filter: { ...clip.dsp.filter, cutoffHz: split(clip.dsp.filter.cutoffHz) } };
+  }
+  if (clip.fxKeys) {
+    out.fxKeys = Object.fromEntries(
+      Object.entries(clip.fxKeys).map(([k, v]) => [k, splitKFs(v, cutT, side)])
+    ) as FxKeys;
+  }
+  return out;
+}
+
 function upsertKF(keyframes: { timeSec: number; value: number; easing: Easing }[], timeSec: number, value: number, easing: Easing) {
   const existing = keyframes.find((k) => Math.abs(k.timeSec - timeSec) < 1e-4);
   if (existing) {
@@ -952,6 +1057,9 @@ function cloneClipSafe(c: TimelineClip): TimelineClip {
       : undefined,
     audioReactive: c.audioReactive ? { ...c.audioReactive } : undefined,
     cutout: c.cutout ? { ...c.cutout } : undefined,
+    fxKeys: c.fxKeys
+      ? (Object.fromEntries(Object.entries(c.fxKeys).map(([k, v]) => [k, v.map((kf) => ({ ...kf }))])) as FxKeys)
+      : undefined,
   };
 }
 

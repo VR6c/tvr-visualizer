@@ -66,6 +66,9 @@ import {
   DEFAULT_FX,
   DEFAULT_TEXT,
   DEFAULT_VISUALIZER,
+  FX_KEY_PROPS,
+  FxKeyProp,
+  evalFxProp,
   evalKeyframed,
 } from '@/lib/editor/types';
 import { formatTime } from '@/lib/editor/media';
@@ -76,7 +79,8 @@ import { LOOKS, lookPatch } from '@/lib/editor/looks';
 /* ------------------------------ Constants ------------------------------ */
 
 type TransformPropKey = 'x' | 'y' | 'scale' | 'rotation' | 'opacity';
-type KfProp = TransformPropKey | 'cutoffHz';
+type KfChip = { prop: KfProp; timeSec: number; easing: Easing };
+type KfProp = TransformPropKey | 'cutoffHz' | FxKeyProp;
 
 const TRANSFORM_ROWS: Array<{
   prop: TransformPropKey;
@@ -178,9 +182,58 @@ function ClipInspector({ clip }: { clip: TimelineClip }) {
   const showTransform = isVideo || isTextClip || isVisualizer;
   const showAudioReactive = isVideo || isTextClip;
 
+  const fxChips: KfChip[] = FX_KEY_PROPS.flatMap((prop) =>
+    (clip.fxKeys?.[prop] ?? []).map((k) => ({ prop, timeSec: k.timeSec, easing: k.easing }))
+  ).sort((a, b) => a.timeSec - b.timeSec || a.prop.localeCompare(b.prop));
+
   const kfChips = (['x', 'y', 'scale', 'rotation', 'opacity'] as const)
     .flatMap((prop) => clip.transform[prop].keyframes.map((k) => ({ prop, timeSec: k.timeSec, easing: k.easing })))
     .sort((a, b) => a.timeSec - b.timeSec || a.prop.localeCompare(b.prop));
+
+  const renderKfChips = (chips: KfChip[]) =>
+    chips.length > 0 ? (
+      <div className="space-y-1.5 border-t border-zinc-800/70 pt-2">
+        <SubTitle>Keyframes ({chips.length})</SubTitle>
+        <div className="flex flex-wrap gap-1">
+          {chips.map((k) => (
+            <div key={`${k.prop}-${k.timeSec}`} className="flex items-center gap-0.5 rounded bg-zinc-800/80 py-0.5 pl-1 pr-0.5">
+              <button
+                type="button"
+                className="text-[10px] text-zinc-300 transition-colors hover:text-brand-300"
+                onClick={() => setPlayhead(clip.startSec + k.timeSec)}
+              >
+                {k.prop}@{k.timeSec.toFixed(2)}s
+              </button>
+              <Select
+                value={k.easing}
+                onValueChange={(v) => updateKeyframe(clip.id, k.prop, k.timeSec, { easing: v as Easing })}
+              >
+                <SelectTrigger
+                  aria-label={`Easing for ${k.prop} keyframe`}
+                  className="h-5 w-[70px] gap-0.5 border-none bg-zinc-950/70 px-1 text-[10px] text-zinc-400 [&>svg]:size-2.5 [&>svg]:text-zinc-500 [@media(pointer:coarse)]:h-9 [@media(pointer:coarse)]:w-[84px]"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent className={selectContentCls}>
+                  <SelectItem value="linear" className="text-[10px]">Linear</SelectItem>
+                  <SelectItem value="easeIn" className="text-[10px]">Ease In</SelectItem>
+                  <SelectItem value="easeOut" className="text-[10px]">Ease Out</SelectItem>
+                  <SelectItem value="easeInOut" className="text-[10px]">Ease In Out</SelectItem>
+                </SelectContent>
+              </Select>
+              <button
+                type="button"
+                aria-label="Remove keyframe"
+                className="flex h-4 w-4 items-center justify-center rounded-sm text-zinc-500 transition-colors hover:text-red-400 [@media(pointer:coarse)]:h-9 [@media(pointer:coarse)]:w-9"
+                onClick={() => removeKeyframe(clip.id, k.prop, k.timeSec)}
+              >
+                <X size={10} />
+              </button>
+            </div>
+          ))}
+        </div>
+      </div>
+    ) : null;
 
   const toggleKf = (prop: KfProp, kv: KeyframedValue, active: boolean) => {
     if (active) removeKeyframe(clip.id, prop, tLocal);
@@ -207,6 +260,31 @@ function ClipInspector({ clip }: { clip: TimelineClip }) {
   const fx = clip.fx ?? DEFAULT_FX;
   const updGrade = (k: keyof ColorGrade, v: number) => {
     updateFX(clip.id, { grade: { ...(clip.fx?.grade ?? DEFAULT_FX.grade), [k]: v } });
+  };
+
+  // Keyframe support for Effects / Color Grading rows: the diamond toggles a key at the playhead,
+  // and editing a value that already has keys writes a key at the playhead instead of the static value.
+  const fxKf = (prop: FxKeyProp) => {
+    const keys = clip.fxKeys?.[prop] ?? [];
+    const active = keys.some((k) => Math.abs(k.timeSec - tLocal) < 1e-3);
+    const value = evalFxProp(clip, prop, tLocal);
+    return {
+      value,
+      onChange: (v: number) => {
+        if (keys.length) {
+          const here = keys.find((k) => Math.abs(k.timeSec - tLocal) < 1e-3);
+          setKeyframe(clip.id, prop, here?.timeSec ?? tLocal, v, here?.easing ?? 'easeInOut');
+        } else if (prop in fx.grade) updGrade(prop as keyof ColorGrade, v);
+        else updateFX(clip.id, { [prop]: v });
+      },
+      leading: (
+        <KfButton
+          active={active}
+          label={active ? 'Remove keyframe' : 'Add keyframe'}
+          onClick={() => (active ? removeKeyframe(clip.id, prop, tLocal) : setKeyframe(clip.id, prop, tLocal, value, 'easeInOut'))}
+        />
+      ),
+    };
   };
 
   // Subject cutout (media clips only)
@@ -494,49 +572,7 @@ function ClipInspector({ clip }: { clip: TimelineClip }) {
               </SelectContent>
             </Select>
           </Row>
-          {kfChips.length > 0 ? (
-            <div className="space-y-1.5 border-t border-zinc-800/70 pt-2">
-              <SubTitle>Keyframes ({kfChips.length})</SubTitle>
-              <div className="flex flex-wrap gap-1">
-                {kfChips.map((k) => (
-                  <div key={`${k.prop}-${k.timeSec}`} className="flex items-center gap-0.5 rounded bg-zinc-800/80 py-0.5 pl-1 pr-0.5">
-                    <button
-                      type="button"
-                      className="text-[10px] text-zinc-300 transition-colors hover:text-brand-300"
-                      onClick={() => setPlayhead(clip.startSec + k.timeSec)}
-                    >
-                      {k.prop}@{k.timeSec.toFixed(2)}s
-                    </button>
-                    <Select
-                      value={k.easing}
-                      onValueChange={(v) => updateKeyframe(clip.id, k.prop, k.timeSec, { easing: v as Easing })}
-                    >
-                      <SelectTrigger
-                        aria-label={`Easing for ${k.prop} keyframe`}
-                        className="h-5 w-[70px] gap-0.5 border-none bg-zinc-950/70 px-1 text-[10px] text-zinc-400 [&>svg]:size-2.5 [&>svg]:text-zinc-500 [@media(pointer:coarse)]:h-9 [@media(pointer:coarse)]:w-[84px]"
-                      >
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent className={selectContentCls}>
-                        <SelectItem value="linear" className="text-[10px]">Linear</SelectItem>
-                        <SelectItem value="easeIn" className="text-[10px]">Ease In</SelectItem>
-                        <SelectItem value="easeOut" className="text-[10px]">Ease Out</SelectItem>
-                        <SelectItem value="easeInOut" className="text-[10px]">Ease In Out</SelectItem>
-                      </SelectContent>
-                    </Select>
-                    <button
-                      type="button"
-                      aria-label="Remove keyframe"
-                      className="flex h-4 w-4 items-center justify-center rounded-sm text-zinc-500 transition-colors hover:text-red-400 [@media(pointer:coarse)]:h-9 [@media(pointer:coarse)]:w-9"
-                      onClick={() => removeKeyframe(clip.id, k.prop, k.timeSec)}
-                    >
-                      <X size={10} />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </div>
-          ) : null}
+          {renderKfChips(kfChips)}
         </Section>
       ) : null}
 
@@ -1164,37 +1200,34 @@ function ClipInspector({ clip }: { clip: TimelineClip }) {
       {/* 6. Effects */}
       {isVideo || isTextClip || isVisualizer ? (
         <Section title="Effects" icon={<Sparkles size={12} aria-hidden="true" />}>
-          <NumRow label="Glow" value={fx.glow} min={0} max={1} step={0.05} onChange={(v) => updateFX(clip.id, { glow: v })} />
+          <NumRow label="Glow" min={0} max={1} step={0.05} {...fxKf('glow')} />
           <NumRow
             label="Blur"
-            value={fx.blur}
             min={0}
             max={20}
             step={0.5}
             unit="px"
-            onChange={(v) => updateFX(clip.id, { blur: v })}
+            {...fxKf('blur')}
           />
           <NumRow
             label="Vignette"
-            value={fx.vignette}
             min={0}
             max={1}
             step={0.05}
-            onChange={(v) => updateFX(clip.id, { vignette: v })}
+            {...fxKf('vignette')}
           />
-          <NumRow label="Grain" value={fx.grain} min={0} max={1} step={0.05} onChange={(v) => updateFX(clip.id, { grain: v })} />
-          <NumRow label="VHS" value={fx.vhs} min={0} max={1} step={0.05} onChange={(v) => updateFX(clip.id, { vhs: v })} />
+          <NumRow label="Grain" min={0} max={1} step={0.05} {...fxKf('grain')} />
+          <NumRow label="VHS" min={0} max={1} step={0.05} {...fxKf('vhs')} />
           {isVideo ? (
             <NumRow
               label="Chroma"
-              value={fx.chroma}
               min={0}
               max={1}
               step={0.05}
-              onChange={(v) => updateFX(clip.id, { chroma: v })}
+              {...fxKf('chroma')}
             />
           ) : null}
-          {isVideo ? <NumRow label="Shake" value={fx.shake} min={0} max={1} step={0.05} onChange={(v) => updateFX(clip.id, { shake: v })} /> : null}
+          {isVideo ? <NumRow label="Shake" min={0} max={1} step={0.05} {...fxKf('shake')} /> : null}
           {isVideo ? (
             <div className="space-y-1">
               <NumRow
@@ -1238,51 +1271,47 @@ function ClipInspector({ clip }: { clip: TimelineClip }) {
             </Row>
             <NumRow
               label="Bright"
-              value={fx.grade.brightness}
               min={0}
               max={200}
               step={1}
               unit="%"
-              onChange={(v) => updGrade('brightness', v)}
+              {...fxKf('brightness')}
             />
             <NumRow
               label="Contrast"
-              value={fx.grade.contrast}
               min={0}
               max={200}
               step={1}
               unit="%"
-              onChange={(v) => updGrade('contrast', v)}
+              {...fxKf('contrast')}
             />
             <NumRow
               label="Saturate"
-              value={fx.grade.saturation}
               min={0}
               max={200}
               step={1}
               unit="%"
-              onChange={(v) => updGrade('saturation', v)}
+              {...fxKf('saturation')}
             />
             {isVideo ? (
               <NumRow
                 label="Temp"
-                value={fx.grade.temperature}
                 min={-100}
                 max={100}
                 step={1}
-                onChange={(v) => updGrade('temperature', v)}
+                {...fxKf('temperature')}
               />
             ) : null}
             <NumRow
               label="Hue"
-              value={fx.grade.hue}
               min={-180}
               max={180}
               step={1}
               unit="deg"
-              onChange={(v) => updGrade('hue', v)}
+              {...fxKf('hue')}
             />
           </div>
+          {renderKfChips(fxChips)}
         </Section>
       ) : null}
 

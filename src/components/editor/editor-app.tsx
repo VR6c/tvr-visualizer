@@ -129,6 +129,16 @@ export default function EditorApp() {
         useEditor.getState().duplicateSelected();
         return;
       }
+      if (mod && e.key.toLowerCase() === 'c') {
+        e.preventDefault();
+        useEditor.getState().copySelected();
+        return;
+      }
+      if (mod && e.key.toLowerCase() === 'v') {
+        e.preventDefault();
+        useEditor.getState().pasteAtPlayhead();
+        return;
+      }
       if (e.key === ' ') {
         // Let Space activate focused buttons, switches, menu items, etc.
         if (target?.closest('button, a[href], [role="button"], [role="switch"], [role="checkbox"], [role="menuitem"], [role="slider"], [role="tab"]')) {

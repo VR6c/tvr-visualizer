@@ -166,6 +166,30 @@ export interface ClipFX {
   tint?: ColorTint;
 }
 
+/** Effects + Color Grading values that can be keyframed over a clip. */
+export const FX_KEY_PROPS = [
+  'glow',
+  'blur',
+  'vignette',
+  'grain',
+  'vhs',
+  'chroma',
+  'shake',
+  'brightness',
+  'contrast',
+  'saturation',
+  'temperature',
+  'hue',
+] as const;
+export type FxKeyProp = (typeof FX_KEY_PROPS)[number];
+export type FxKeys = Partial<Record<FxKeyProp, Keyframe[]>>;
+
+const GRADE_KEY_PROPS: ReadonlySet<string> = new Set(['brightness', 'contrast', 'saturation', 'temperature', 'hue']);
+
+export function isFxKeyProp(prop: string): prop is FxKeyProp {
+  return (FX_KEY_PROPS as readonly string[]).includes(prop);
+}
+
 export interface ColorTint {
   /** Color washed over the shadows (bottom of the frame) */
   from: string;
@@ -262,6 +286,8 @@ export interface TimelineClip {
   transitionIn?: ClipTransition;
   /** Transition applied when this clip disappears (end of the clip). */
   transitionOut?: ClipTransition;
+  /** Keyframe tracks for Effects / Color Grading values; the static `fx` value is the fallback when a track is empty. */
+  fxKeys?: FxKeys;
 }
 
 export interface Track {
@@ -512,4 +538,51 @@ export function projectEndSec(project: Project): number {
     }
   }
   return end;
+}
+
+/** Static (un-keyframed) value of an Effects / Color Grading property. */
+export function fxStaticValue(fx: ClipFX | undefined, prop: FxKeyProp): number {
+  if (!fx) return DEFAULT_FX_VALUES[prop];
+  return GRADE_KEY_PROPS.has(prop) ? fx.grade[prop as keyof ColorGrade] : (fx[prop as keyof ClipFX] as number);
+}
+
+const DEFAULT_FX_VALUES: Record<FxKeyProp, number> = {
+  glow: 0,
+  blur: 0,
+  vignette: 0,
+  grain: 0,
+  vhs: 0,
+  chroma: 0,
+  shake: 0,
+  brightness: 100,
+  contrast: 100,
+  saturation: 100,
+  temperature: 0,
+  hue: 0,
+};
+
+/** Value of an Effects / Color Grading property at clip-relative time, honoring keyframes. */
+export function evalFxProp(clip: TimelineClip, prop: FxKeyProp, tSec: number): number {
+  const kfs = clip.fxKeys?.[prop];
+  const base = fxStaticValue(clip.fx, prop);
+  if (!kfs || kfs.length === 0) return base;
+  return evalKeyframed({ defaultValue: base, keyframes: kfs }, tSec);
+}
+
+/** Returns the clip with every keyframed fx value replaced by its value at `t` (the clip itself if nothing is keyed). */
+export function resolveClipFx(clip: TimelineClip, t: number): TimelineClip {
+  const keys = clip.fxKeys;
+  if (!keys || !clip.fx) return clip;
+  const tLocal = t - clip.startSec;
+  const fx: ClipFX = { ...clip.fx, grade: { ...clip.fx.grade } };
+  let keyed = false;
+  for (const prop of FX_KEY_PROPS) {
+    const kfs = keys[prop];
+    if (!kfs || kfs.length === 0) continue;
+    keyed = true;
+    const v = evalKeyframed({ defaultValue: fxStaticValue(clip.fx, prop), keyframes: kfs }, tLocal);
+    if (GRADE_KEY_PROPS.has(prop)) fx.grade[prop as keyof ColorGrade] = v;
+    else (fx as unknown as Record<string, number>)[prop] = v;
+  }
+  return keyed ? { ...clip, fx } : clip;
 }

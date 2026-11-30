@@ -52,9 +52,9 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { cn } from '@/lib/utils';
 import { formatTime } from '@/lib/editor/media';
 import { pauseHistory, resumeHistory, trackOrderBounds, useEditor } from '@/lib/editor/store';
-import type { TrackOrderMode, TrimEdge } from '@/lib/editor/store';
+import type { KeyframeProp, TrackOrderMode, TrimEdge } from '@/lib/editor/store';
 import { useViewportMode } from '@/hooks/use-viewport-mode';
-import { TRACK_ACCENTS, TRACK_HEIGHTS, TRACK_LABELS, TRANSITION_LABELS, projectEndSec } from '@/lib/editor/types';
+import { FX_KEY_PROPS, TRACK_ACCENTS, TRACK_HEIGHTS, TRACK_LABELS, TRANSITION_LABELS, projectEndSec } from '@/lib/editor/types';
 import type { Asset, Project, TimelineClip, Track, TrackType, VisualizerPreset } from '@/lib/editor/types';
 
 /* ------------------------------------------------------------------ */
@@ -383,6 +383,97 @@ function ToolbarSeparator() {
 }
 
 /* ------------------------------------------------------------------ */
+/* Keyframe markers                                                    */
+/* ------------------------------------------------------------------ */
+
+const TRANSFORM_KEY_PROPS = ['x', 'y', 'scale', 'rotation', 'opacity'] as const;
+
+interface KeyMarker {
+  timeSec: number;
+  props: KeyframeProp[];
+}
+
+/** Every keyframe on the clip (Transform, Effects, Color Grading, filter cutoff), grouped by time. */
+function collectKeyMarkers(clip: TimelineClip): KeyMarker[] {
+  const byTime = new Map<number, KeyMarker>();
+  const add = (prop: KeyframeProp, timeSec: number) => {
+    const key = Math.round(timeSec * 1000);
+    const m = byTime.get(key);
+    if (m) m.props.push(prop);
+    else byTime.set(key, { timeSec, props: [prop] });
+  };
+  for (const prop of TRANSFORM_KEY_PROPS) for (const k of clip.transform[prop].keyframes) add(prop, k.timeSec);
+  for (const k of clip.dsp?.filter?.cutoffHz.keyframes ?? []) add('cutoffHz', k.timeSec);
+  for (const prop of FX_KEY_PROPS) for (const k of clip.fxKeys?.[prop] ?? []) add(prop, k.timeSec);
+  return [...byTime.values()].sort((a, b) => a.timeSec - b.timeSec);
+}
+
+function KeyframeMarkers({ clip, pxPerSec }: { clip: TimelineClip; pxPerSec: number }) {
+  const markers = collectKeyMarkers(clip);
+  if (markers.length === 0) return null;
+
+  const beginMarkerDrag = (e: ReactPointerEvent<HTMLButtonElement>, marker: KeyMarker) => {
+    if (e.button !== 0) return;
+    e.stopPropagation(); // keep the clip itself from starting a move-drag
+    const s = useEditor.getState();
+    s.selectClip(clip.id);
+    s.setPlayhead(clip.startSec + marker.timeSec);
+    const startX = e.clientX;
+    const startT = marker.timeSec;
+    let curT = marker.timeSec;
+    let moved = false;
+    const onMove = (ev: PointerEvent) => {
+      const dx = ev.clientX - startX;
+      if (!moved && Math.abs(dx) < 3) return;
+      if (!moved) {
+        moved = true;
+        pauseHistory();
+      }
+      const nextT = Math.min(clip.durationSec, Math.max(0, startT + dx / pxPerSec));
+      if (Math.abs(nextT - curT) < 1e-4) return;
+      const st = useEditor.getState();
+      for (const prop of marker.props) st.updateKeyframe(clip.id, prop, curT, { timeSec: nextT });
+      curT = nextT;
+      st.setPlayhead(clip.startSec + nextT);
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      if (moved) resumeHistory();
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  };
+
+  return (
+    <>
+      {markers.map((m) => (
+        <button
+          key={Math.round(m.timeSec * 1000)}
+          type="button"
+          aria-label={`Keyframe at ${m.timeSec.toFixed(2)}s: ${m.props.join(', ')}`}
+          title={`${m.props.join(', ')} @ ${m.timeSec.toFixed(2)}s (drag to move, double-click to delete)`}
+          className="absolute bottom-0.5 z-20 flex h-3 w-3 -translate-x-1/2 cursor-ew-resize touch-none items-center justify-center text-amber-300 drop-shadow-[0_0_2px_rgba(0,0,0,0.9)] hover:text-amber-100 [@media(pointer:coarse)]:h-5 [@media(pointer:coarse)]:w-5"
+          style={{ left: Math.min(clip.durationSec * pxPerSec - 4, Math.max(4, m.timeSec * pxPerSec)) }}
+          onPointerDown={(e) => beginMarkerDrag(e, m)}
+          onDoubleClick={(e) => {
+            e.stopPropagation();
+            const st = useEditor.getState();
+            for (const prop of m.props) st.removeKeyframe(clip.id, prop, m.timeSec);
+          }}
+        >
+          <svg viewBox="0 0 10 10" className="size-2.5 fill-current stroke-black/70" strokeWidth={0.8} aria-hidden="true">
+            <path d="M5 0.5 9.5 5 5 9.5 0.5 5z" />
+          </svg>
+        </button>
+      ))}
+    </>
+  );
+}
+
+/* ------------------------------------------------------------------ */
 /* Clip view                                                           */
 /* ------------------------------------------------------------------ */
 
@@ -504,6 +595,8 @@ const ClipView = memo(function ClipView({
           >
             <div className="mx-auto h-3/5 w-0.5 rounded bg-zinc-200/90" />
           </div>
+
+          <KeyframeMarkers clip={clip} pxPerSec={pxPerSec} />
 
           {/* Transition badges (FR-2.6) */}
           {clip.transitionIn && clip.transitionIn.type !== 'none' ? (

@@ -1,6 +1,6 @@
 'use client';
 
-import { Asset, ClipFX, ClipTransition, DEFAULT_VISUALIZER, Project, TimelineClip, Track, evalTransform, projectEndSec } from './types';
+import { Asset, ClipFX, ClipTransition, DEFAULT_VISUALIZER, Project, TimelineClip, Track, evalTransform, projectEndSec, resolveClipFx } from './types';
 import { AudioEngine } from './audio-engine';
 import { pruneVisualizerStates, renderVisualizer } from './visualizer';
 import { beatEnvelope, drawFireAura, drawTextGlint, pruneVfxState, resetVfxState, usesBeatFx } from './vfx';
@@ -226,6 +226,7 @@ function drawClipContent(
   t: number,
   opts: RenderOptions
 ) {
+  clip = resolveClipFx(clip, t);
   switch (clip.type) {
     case 'video':
       drawMediaClip(ctx, project, clip, assets, t, opts);
