@@ -29,9 +29,8 @@ All media decoding, audio DSP, compositing, project persistence, and video expor
   - **Clip Transitions** (`In` / `Out`, `0.1s`–`2.0s`): `Cross Dissolve` (In), `Fade to Black`, `Zoom In`, `Zoom Out`, `Whip Pan`, and deterministic `Glitch`.
   - **Visual FX & Color Grading**: Glow, Blur, Vignette, Film Grain, VHS Scanlines, Chromatic Aberration, Audio-Gated Camera Shake, Brightness, Contrast, Saturation, Temperature, and Hue.
   - **Audio-Reactive Binding**: Drive scale bounce on video/image and text clips from any frequency band.
-- **Typography, Synced Lyrics & Built-In Demos**
+- **Typography & Synced Lyrics**
   - Local font import (`.ttf`, `.otf`, `.woff`, `.woff2`) and synced lyric import (`.srt`, `.lrc`, `.vtt`).
-  - Built-in **Demo beat** synthesizer (`OfflineAudioContext` 120 BPM WAV) and one-click **Load VFX Demo Scene**.
 - **Local Storage & Video Export**
   - Autosave and named local project slots in IndexedDB (`idb`), plus portable `.json` project export/import.
   - Browser video export via `canvas.captureStream()` + Web Audio `MediaRecorder` at `720p`, `1080p`, `1440p`, or `4K` (`24`/`30`/`60` fps, `2–40 Mbps`, `Auto` / `MP4` / `WebM`).

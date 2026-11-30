@@ -242,7 +242,6 @@ export default function TemplatesDialog() {
                 t.id === templateId ? 'border-fuchsia-400 ring-1 ring-fuchsia-400/60' : 'border-zinc-800 hover:border-zinc-600'
               )}
             >
-              <div className="h-10 shrink-0" style={{ background: `linear-gradient(135deg, ${t.swatch[0]}, ${t.swatch[1]})` }} />
               <div className="space-y-0.5 p-2">
                 <div className="text-xs font-semibold">{t.label}</div>
                 <div className="text-[10px] leading-tight text-zinc-400">{t.description}</div>

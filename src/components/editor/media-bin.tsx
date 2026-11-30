@@ -7,10 +7,8 @@ import {
   AudioLines,
   Captions,
   Film,
-  Flame,
   FolderOpen,
   Image as ImageIcon,
-  Music4,
   Plus,
   Trash2,
   Type,
@@ -24,8 +22,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { AudioEngine } from '@/lib/editor/audio-engine';
-import { formatBytes, formatTime, generateDemoBeat, importFile } from '@/lib/editor/media';
-import { loadVfxDemoScene } from '@/lib/editor/demo-scene';
+import { formatBytes, formatTime, importFile } from '@/lib/editor/media';
 import TemplatesDialog from '@/components/editor/templates-dialog';
 import { deleteAssetBlob, persistAssetBlob } from '@/lib/editor/persistence';
 import { useEditor } from '@/lib/editor/store';
@@ -248,22 +245,6 @@ export default function MediaBin() {
     toast.success(`Removed ${asset.name}`);
   };
 
-  const handleDemoBeat = async () => {
-    try {
-      const { asset, audioBuffer } = await generateDemoBeat();
-      if (audioBuffer) AudioEngine.putBuffer(asset.id, audioBuffer);
-      addAsset(asset);
-      if (asset.url) {
-        const blob = await fetch(asset.url).then((r) => r.blob());
-        const persisted = await persistAssetBlob(asset, blob);
-        if (persisted) updateAsset(asset.id, { persisted: true });
-      }
-      toast.success('Demo beat added - add it to the timeline');
-    } catch {
-      toast.error('Failed to generate demo beat');
-    }
-  };
-
   const handleAddVisualizer = () => {
     addVisualizerClip();
     toast.success('Visualizer clip added');
@@ -274,16 +255,6 @@ export default function MediaBin() {
     addTextClip();
     toast.success('Text clip added - edit it in the inspector');
     useEditor.getState().setMobileView('inspector');
-  };
-
-  const handleVfxDemo = async () => {
-    const res = await loadVfxDemoScene();
-    if (res.ok) {
-      toast.success('VFX demo scene loaded - press Space to play');
-      useEditor.getState().setMobileView('preview');
-    } else {
-      toast.error(res.reason ?? 'Failed to load demo scene');
-    }
   };
 
   const onImportInputChange = (e: ChangeEvent<HTMLInputElement>) => {
@@ -357,25 +328,7 @@ export default function MediaBin() {
       {/* Bottom actions */}
       <div className="shrink-0 space-y-1.5 border-t border-zinc-800 p-2">
         <TemplatesDialog />
-        <Button
-          variant="secondary"
-          size="sm"
-          className="h-8 w-full gap-1.5 border border-amber-500/40 bg-gradient-to-r from-amber-500/15 to-orange-500/15 text-[11px] text-amber-300 hover:from-amber-500/25 hover:to-orange-500/25 hover:text-amber-200 [@media(pointer:coarse)]:h-10"
-          onClick={() => void handleVfxDemo()}
-        >
-          <Flame className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          <span className="min-w-0 truncate">Load VFX Demo Scene</span>
-        </Button>
-        <div className="grid grid-cols-3 gap-1.5">
-          <Button
-            variant="secondary"
-            size="sm"
-            className="h-8 gap-1 px-1.5 text-[11px] [@media(pointer:coarse)]:h-10"
-            onClick={() => void handleDemoBeat()}
-          >
-            <Music4 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span className="min-w-0 truncate">Demo beat</span>
-          </Button>
+        <div className="grid grid-cols-2 gap-1.5">
           <Button
             variant="secondary"
             size="sm"

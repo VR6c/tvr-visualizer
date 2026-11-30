@@ -48,7 +48,7 @@ installable PWA (`ssr: false`) using a Zero-Upload Local Architecture:
   over HTTPS by any static host (e.g., Vercel or local static server), with
   no server runtime or upload payload limits.
 - Audio Pipeline: Web Audio API (`AudioContext` for live playback and export
-  audio routing, `OfflineAudioContext` for built-in demo beat synthesis) +
+  audio routing) +
   10-band peaking `BiquadFilterNode` EQ + keyframed sweep `BiquadFilterNode` +
   granular `AudioWorklet` pitch shifter (`/pitch-worklet.js`).
 - Graphics Pipeline: HTML5 Canvas 2D multi-layer compositor (`compositor.ts`)
@@ -141,10 +141,6 @@ installable PWA (`ssr: false`) using a Zero-Upload Local Architecture:
   `projects` and `blobs` object stores), support saving/loading/deleting local
   project slots, and support exporting/importing portable `.json` project files
   (`format: "tvr-visualizer-project"`).
-- FR-1.4 Built-In Demo Tools: The media bin shall provide a one-click
-  "Demo beat" generator (`OfflineAudioContext` 24s 120 BPM WAV beat) and a
-  one-click "Load VFX Demo Scene" ("Pyramids & Paradox - VFX Demo" combining
-  `/demo/pyramids-bg.jpg`, `lyricRing` preset, gradient title text, and beat).
 - FR-1.5 Installable PWA: The app shall include `public/manifest.webmanifest`,
   app icons (`192x192`, `512x512`, maskable `512x512`), and `public/sw.js`
   (network-first caching for same-origin GET assets in production).

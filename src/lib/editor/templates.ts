@@ -1,7 +1,7 @@
 'use client';
 
 import { AudioEngine } from './audio-engine';
-import { generateDemoBeat, importFile } from './media';
+import { importFile } from './media';
 import { LOOKS, lookPatch } from './looks';
 import { persistAssetBlob } from './persistence';
 import { makeTrack, useEditor } from './store';
@@ -59,23 +59,23 @@ export interface TemplateDef {
 const S_FULL: SlotKey[] = ['background', 'subject', 'logo', 'music'];
 
 export const TEMPLATES: TemplateDef[] = [
-  { id: 'fire-remix', label: 'Fire Remix', description: 'Cutout subject with flames, lyric ring and embers behind, gold title.', swatch: ['#f97316', '#7a0a00'], slots: S_FULL, defaults: { title: 'COME ON BAIANA', subtitle: 'ARS REMIX 2K26' } },
-  { id: 'cyber-neon', label: 'Cyberpunk Neon', description: 'Teal/magenta grade, LED EQ tower, HUD bar, RGB split on every kick.', swatch: ['#00e5ff', '#ff2bd6'], slots: S_FULL, defaults: { title: 'ZERD ZERD', subtitle: 'LAY REMIX 2025' } },
-  { id: 'chrome-space', label: 'Chrome Space', description: 'Cold chrome look, radial ring, star flares, glinting chrome title.', swatch: ['#d6e8ff', '#1a3350'], slots: S_FULL, defaults: { title: 'ARS x DJZ', subtitle: 'BANGBANGBANG MASHUP' } },
-  { id: 'title-bar', label: 'Title + Thin Bar', description: 'Clean lyric lockup: big title, thin audio bar with mini EQ, soft sparkles.', swatch: ['#a78bfa', '#f472b6'], slots: S_FULL, defaults: { title: 'RISE UP', subtitle: 'ARS REMIX 2K26' } },
-  { id: 'ticker-city', label: 'Street Ticker', description: 'Punchy city edit: centred subject, zoom-punch bg and a red scrolling ticker band.', swatch: ['#e11d2e', '#8ec5ff'], slots: S_FULL, defaults: { title: 'I AM THE BEST', subtitle: 'LAY REMIX' } },
-  { id: 'ghost-duo', label: 'Ghost Duo (Hard Dance)', description: 'Black stage, glowing ghost double behind the subject, giant white title, red accent.', swatch: ['#ffffff', '#ff1f3d'], slots: ['background', 'subject', 'subject2', 'logo', 'music'], defaults: { title: 'LAY REMIX', subtitle: '得到' } },
-  { id: 'caption-bar', label: 'Caption Bar', description: 'Full-frame photo or video, black letterbox and a yellow caption bar.', swatch: ['#ffe600', '#111111'], slots: S_FULL, defaults: { title: 'LAY REMIX - MAY DOMBON (BAILEFUNK)', subtitle: '' } },
-  { id: 'lava-letterbox', label: 'Lava Cinematic', description: 'Letterbox, orange ember particles, fire grade and a peach title strip.', swatch: ['#ff8a2a', '#1a0500'], slots: S_FULL, defaults: { title: 'LAY REMIX 2026', subtitle: 'MEN SOMEONE' } },
-  { id: 'chrome-duo', label: 'Chrome Duo', description: 'Two subjects flank a giant chrome title with a ring and star flares.', swatch: ['#cfe3ff', '#ff9a3c'], slots: ['background', 'subject', 'subject2', 'logo', 'music'], defaults: { title: 'LAY REMIX', subtitle: 'TOKYO DRAFT x MY HUMP' } },
-  { id: 'album-wave', label: 'Album Cover Wave', description: 'Square cover art, side equalizers, glowing bottom wave and bokeh on a blurred cover.', swatch: ['#4fd0ff', '#031a66'], slots: ['cover', 'background', 'logo', 'music'], defaults: { title: 'LAY REMIX', subtitle: 'ORIGINAL TRACK' } },
-  { id: 'info-card', label: 'Music Info Card', description: 'Cover card on the left, track info lines on the right, small waveform.', swatch: ['#ff4f8b', '#2a1450'], slots: ['cover', 'background', 'logo', 'music'], defaults: { title: '4 A MINUTE ( REMIX )', subtitle: 'Original music by: Meezy 24K\nRemix by: LAY REMIX\nRequest:' } },
-  { id: 'neon-rain', label: 'Neon Rain', description: 'Purple neon grade with stacked white caption boxes beside a big subject.', swatch: ['#b45cff', '#12002a'], slots: S_FULL, defaults: { title: 'ANGKOR WORRIES', subtitle: 'LAY REMIX' } },
-  { id: 'gear-ring', label: 'Gear Ring', description: 'Vertical title pill, thin lyric ring and sparks around the subject.', swatch: ['#ffb48a', '#3a0d00'], slots: S_FULL, defaults: { title: 'ARS', subtitle: 'LIHO x INDRA' } },
-  { id: 'triple-green', label: 'Triple Green', description: 'Centre subject plus two mirrored side copies, giant title behind, side waveforms.', swatch: ['#8dff4a', '#003b1a'], slots: S_FULL, defaults: { title: 'LOVE AGAIN', subtitle: 'ARS REMIX  +  RITH REGAIN' } },
-  { id: 'electric-blue', label: 'Electric Blue', description: 'Outlined giant title behind the subject, blue grade, glitch bars and sparks.', swatch: ['#4fd0ff', '#031a66'], slots: S_FULL, defaults: { title: 'UR LOVE', subtitle: 'I NEED YOUR LOVE TONIGHT' } },
-  { id: 'golden-wedding', label: 'Golden Wedding', description: 'Warm gold grade, glowing heart frame on your photo, heart sparkles, script title.', swatch: ['#ffd36b', '#5a3300'], slots: ['background', 'logo', 'music'], defaults: { title: 'Be With You', subtitle: 'ARS Remix' } },
-  { id: 'pink-y2k', label: 'Pink Y2K Frame', description: 'Glowing neon square around your photo, hearts and stars, bold script title.', swatch: ['#ff7ad9', '#4a0a3a'], slots: ['cover', 'background', 'logo', 'music'], defaults: { title: "It's You", subtitle: 'ARS Remix' } },
+  { id: 'fire-remix', label: 'Fire Remix', description: 'Cutout subject with flames, lyric ring and embers behind, gold title.', swatch: ['#f97316', '#7a0a00'], slots: S_FULL, defaults: { title: 'TVR', subtitle: 'TVR' } },
+  { id: 'cyber-neon', label: 'Cyberpunk Neon', description: 'Teal/magenta grade, LED EQ tower, HUD bar, RGB split on every kick.', swatch: ['#00e5ff', '#ff2bd6'], slots: S_FULL, defaults: { title: 'TVR', subtitle: 'TVR' } },
+  { id: 'chrome-space', label: 'Chrome Space', description: 'Cold chrome look, radial ring, star flares, glinting chrome title.', swatch: ['#d6e8ff', '#1a3350'], slots: S_FULL, defaults: { title: 'TVR', subtitle: 'TVR' } },
+  { id: 'title-bar', label: 'Title + Thin Bar', description: 'Clean lyric lockup: big title, thin audio bar with mini EQ, soft sparkles.', swatch: ['#a78bfa', '#f472b6'], slots: S_FULL, defaults: { title: 'TVR', subtitle: 'TVR' } },
+  { id: 'ticker-city', label: 'Street Ticker', description: 'Punchy city edit: centred subject, zoom-punch bg and a red scrolling ticker band.', swatch: ['#e11d2e', '#8ec5ff'], slots: S_FULL, defaults: { title: 'TVR', subtitle: 'TVR' } },
+  { id: 'ghost-duo', label: 'Ghost Duo (Hard Dance)', description: 'Black stage, glowing ghost double behind the subject, giant white title, red accent.', swatch: ['#ffffff', '#ff1f3d'], slots: ['background', 'subject', 'subject2', 'logo', 'music'], defaults: { title: 'TVR', subtitle: 'TVR' } },
+  { id: 'caption-bar', label: 'Caption Bar', description: 'Full-frame photo or video, black letterbox and a yellow caption bar.', swatch: ['#ffe600', '#111111'], slots: S_FULL, defaults: { title: 'TVR', subtitle: 'TVR' } },
+  { id: 'lava-letterbox', label: 'Lava Cinematic', description: 'Letterbox, orange ember particles, fire grade and a peach title strip.', swatch: ['#ff8a2a', '#1a0500'], slots: S_FULL, defaults: { title: 'TVR', subtitle: 'TVR' } },
+  { id: 'chrome-duo', label: 'Chrome Duo', description: 'Two subjects flank a giant chrome title with a ring and star flares.', swatch: ['#cfe3ff', '#ff9a3c'], slots: ['background', 'subject', 'subject2', 'logo', 'music'], defaults: { title: 'TVR', subtitle: 'TVR' } },
+  { id: 'album-wave', label: 'Album Cover Wave', description: 'Square cover art, side equalizers, glowing bottom wave and bokeh on a blurred cover.', swatch: ['#4fd0ff', '#031a66'], slots: ['cover', 'background', 'logo', 'music'], defaults: { title: 'TVR', subtitle: 'TVR' } },
+  { id: 'info-card', label: 'Music Info Card', description: 'Cover card on the left, track info lines on the right, small waveform.', swatch: ['#ff4f8b', '#2a1450'], slots: ['cover', 'background', 'logo', 'music'], defaults: { title: 'TVR', subtitle: 'TVR' } },
+  { id: 'neon-rain', label: 'Neon Rain', description: 'Purple neon grade with stacked white caption boxes beside a big subject.', swatch: ['#b45cff', '#12002a'], slots: S_FULL, defaults: { title: 'TVR', subtitle: 'TVR' } },
+  { id: 'gear-ring', label: 'Gear Ring', description: 'Vertical title pill, thin lyric ring and sparks around the subject.', swatch: ['#ffb48a', '#3a0d00'], slots: S_FULL, defaults: { title: 'TVR', subtitle: 'TVR' } },
+  { id: 'triple-green', label: 'Triple Green', description: 'Centre subject plus two mirrored side copies, giant title behind, side waveforms.', swatch: ['#8dff4a', '#003b1a'], slots: S_FULL, defaults: { title: 'TVR', subtitle: 'TVR' } },
+  { id: 'electric-blue', label: 'Electric Blue', description: 'Outlined giant title behind the subject, blue grade, glitch bars and sparks.', swatch: ['#4fd0ff', '#031a66'], slots: S_FULL, defaults: { title: 'TVR', subtitle: 'TVR' } },
+  { id: 'golden-wedding', label: 'Golden Wedding', description: 'Warm gold grade, glowing heart frame on your photo, heart sparkles, script title.', swatch: ['#ffd36b', '#5a3300'], slots: ['background', 'logo', 'music'], defaults: { title: 'TVR', subtitle: 'TVR' } },
+  { id: 'pink-y2k', label: 'Pink Y2K Frame', description: 'Glowing neon square around your photo, hearts and stars, bold script title.', swatch: ['#ff7ad9', '#4a0a3a'], slots: ['cover', 'background', 'logo', 'music'], defaults: { title: 'TVR', subtitle: 'TVR' } },
 ];
 
 export const SLOT_LABELS: Record<SlotKey, { label: string; accept: string; hint: string }> = {
@@ -84,7 +84,7 @@ export const SLOT_LABELS: Record<SlotKey, { label: string; accept: string; hint:
   subject2: { label: 'Second Subject', accept: 'image/*,video/*', hint: 'Optional: reuses the first if empty' },
   cover: { label: 'Cover / Photo', accept: 'image/*', hint: 'Album art or framed photo (square-cropped)' },
   logo: { label: 'Logo', accept: 'image/*', hint: 'PNG with transparency works best' },
-  music: { label: 'Music', accept: 'audio/*,video/*', hint: 'Leave empty to use the demo beat' },
+  music: { label: 'Music', accept: 'audio/*,video/*', hint: 'Optional: the project is silent if empty' },
 };
 
 /* ------------------------------ Helpers ------------------------------ */
@@ -597,7 +597,7 @@ export interface BuiltTemplate {
 
 /**
  * Builds the project without touching the editor store. With `preview` the assets are kept in memory only:
- * nothing is persisted, no audio is decoded into the engine and the demo beat is skipped.
+ * nothing is persisted, no audio is decoded into the engine.
  */
 export async function buildTemplate(templateId: string, inputs: TemplateInputs, preview = false): Promise<BuiltTemplate | null> {
   const builder = BUILDERS[templateId];
@@ -615,16 +615,7 @@ export async function buildTemplate(templateId: string, inputs: TemplateInputs, 
     importSlot(inputs.music, preview),
   ]);
 
-  let audioAsset = music;
-  if (!audioAsset && !preview) {
-    try {
-      const beat = await generateDemoBeat();
-      if (beat.audioBuffer) AudioEngine.putBuffer(beat.asset.id, beat.audioBuffer);
-      audioAsset = beat.asset;
-    } catch {
-      /* silent project still works */
-    }
-  }
+  const audioAsset = music;
 
   const dur = Math.max(5, Math.min(600, audioAsset?.durationSec ?? bg?.durationSec ?? 24));
   const ctx: Ctx = {
