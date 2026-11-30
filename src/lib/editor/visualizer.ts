@@ -1,6 +1,7 @@
 'use client';
 
 import { VisualizerConfig } from './types';
+import { drawHeartFlare, drawStar4, glowDot, heartPath } from './vfx';
 
 /**
  * TVR-Visualizer Engine (FR-4)
@@ -36,6 +37,25 @@ interface ClipRenderState {
   ringPeakHold: number;
   /** Lyric Ring: rising fire embers */
   embers: EmberParticle[];
+  /** Sparkles: star flares */
+  sparks: Spark[];
+  /** Sparkles: peak-hold for onset detection */
+  sparkPeak: number;
+  /** EQ tower: per-column peak caps */
+  peaks: Float32Array;
+}
+
+interface Spark {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  size: number;
+  life: number;
+  maxLife: number;
+  rot: number;
+  spin: number;
+  hueIdx: number;
 }
 
 interface Particle {
@@ -65,10 +85,21 @@ function getState(clipId: string): ClipRenderState {
       ringFlash: 0,
       ringPeakHold: 0,
       embers: [],
+      sparks: [],
+      sparkPeak: 0,
+      peaks: new Float32Array(0),
     };
     states.set(clipId, st);
   }
   return st;
+}
+
+export function pruneVisualizerStates(live: Set<string>) {
+  for (const id of states.keys()) if (!live.has(id)) states.delete(id);
+}
+
+export function resetVisualizerStates() {
+  states.clear();
 }
 
 export function disposeVisualizerState(clipId: string) {
@@ -110,6 +141,64 @@ function gradientAt(colors: string[], t: number): string {
  * spacing, returning normalized 0..1 values. Isolates the band without
  * touching the master audio bus (FR-4.2).
  */
+const bandPool = new Map<number, Float32Array>();
+
+function bandBuffer(count: number): Float32Array {
+  let b = bandPool.get(count);
+  if (!b) {
+    b = new Float32Array(count);
+    bandPool.set(count, b);
+  }
+  return b;
+}
+
+let glowSmall: HTMLCanvasElement | null = null;
+let glowBlur: HTMLCanvasElement | null = null;
+
+/**
+ * Cheap glow for shape-heavy presets: paint once into a quarter-resolution canvas, blur that tiny canvas,
+ * add it back with `lighter`, then paint the crisp shapes on top. Replaces hundreds of per-shape shadowBlur calls.
+ * `paint` must be a pure draw (no state updates) because it runs twice.
+ */
+function glowPass(ctx: CanvasRenderingContext2D, w: number, h: number, glow: number, paint: (g: CanvasRenderingContext2D) => void) {
+  if (glow > 0.01 && typeof document !== 'undefined') {
+    const k = 0.25;
+    const gw = Math.max(8, Math.ceil(w * k));
+    const gh = Math.max(8, Math.ceil(h * k));
+    if (!glowSmall) {
+      glowSmall = document.createElement('canvas');
+      glowBlur = document.createElement('canvas');
+    }
+    const a = glowSmall;
+    const b = glowBlur!;
+    if (a.width !== gw || a.height !== gh) {
+      a.width = gw;
+      a.height = gh;
+      b.width = gw;
+      b.height = gh;
+    }
+    const ga = a.getContext('2d');
+    const gb = b.getContext('2d');
+    if (ga && gb) {
+      ga.setTransform(1, 0, 0, 1, 0, 0);
+      ga.clearRect(0, 0, gw, gh);
+      ga.setTransform(k, 0, 0, k, 0, 0);
+      ga.globalAlpha = 1;
+      paint(ga);
+      gb.clearRect(0, 0, gw, gh);
+      gb.filter = `blur(${Math.max(1, glow * 5)}px)`;
+      gb.drawImage(a, 0, 0);
+      gb.filter = 'none';
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = Math.min(1, ctx.globalAlpha * (0.5 + glow));
+      ctx.drawImage(b, 0, 0, w, h);
+      ctx.restore();
+    }
+  }
+  paint(ctx);
+}
+
 export function sampleBand(
   freqData: Uint8Array,
   sampleRateHz: number,
@@ -120,7 +209,8 @@ export function sampleBand(
   const binHz = sampleRateHz / fftSize;
   const minBin = Math.max(1, Math.floor(cfg.minHz / binHz));
   const maxBin = Math.min(freqData.length - 1, Math.ceil(cfg.maxHz / binHz));
-  const out = new Float32Array(count);
+  const out = bandBuffer(count);
+  out.fill(0);
   if (maxBin <= minBin) {
     for (let i = 0; i < count; i++) out[i] = freqData[Math.min(freqData.length - 1, maxBin)] / 255;
     return out;
@@ -200,6 +290,21 @@ export function renderVisualizer(ctx: CanvasRenderingContext2D, w: number, h: nu
     case 'lyricRing':
       renderLyricRing(ctx, w, h, frame, st);
       break;
+    case 'sparkles':
+      renderSparkles(ctx, w, h, frame, st);
+      break;
+    case 'eqTower':
+      renderEqTower(ctx, w, h, frame, st);
+      break;
+    case 'hud':
+      renderHud(ctx, w, h, frame, st);
+      break;
+    case 'ticker':
+      renderTicker(ctx, w, h, frame, st);
+      break;
+    case 'frame':
+      renderFrameOverlay(ctx, w, h, frame, st);
+      break;
   }
   ctx.restore();
 }
@@ -217,30 +322,27 @@ function renderBars(ctx: CanvasRenderingContext2D, w: number, h: number, frame: 
   const colors = cfg.colors;
 
   // Reflection area (mirrored mode)
+  glowPass(ctx, w, h, cfg.glow, (g) => {
   for (let i = 0; i < count; i++) {
     const v = Math.pow(values[i], 0.85);
     const bh = Math.max(2, v * maxH);
     const x = spacing + i * (bw + spacing);
     const y = h - bh;
     const color = gradientAt(colors, i / count);
-    if (cfg.glow > 0) {
-      ctx.shadowColor = color;
-      ctx.shadowBlur = cfg.glow * 24 * (0.4 + v);
-    }
-    ctx.fillStyle = color;
-    roundRect(ctx, x, y, bw, bh, Math.min(cfg.cornerRadius, bw / 2));
-    ctx.fill();
-    ctx.shadowBlur = 0;
+    g.fillStyle = color;
+    roundRect(g, x, y, bw, bh, Math.min(cfg.cornerRadius, bw / 2));
+    g.fill();
 
     if (cfg.mirrored) {
       const mh = Math.min(h * 0.35, bh * 0.35);
-      ctx.globalAlpha = cfg.fillOpacity * 0.35;
-      ctx.fillStyle = color;
-      roundRect(ctx, x, h, bw, mh, Math.min(cfg.cornerRadius, bw / 2));
-      ctx.fill();
-      ctx.globalAlpha = cfg.fillOpacity;
+      g.globalAlpha = cfg.fillOpacity * 0.35;
+      g.fillStyle = color;
+      roundRect(g, x, h, bw, mh, Math.min(cfg.cornerRadius, bw / 2));
+      g.fill();
+      g.globalAlpha = cfg.fillOpacity;
     }
   }
+  });
 
   // Cap dots
   ctx.globalCompositeOperation = 'source-over';
@@ -268,12 +370,7 @@ function renderRadial(ctx: CanvasRenderingContext2D, w: number, h: number, frame
   const maxLen = Math.min(w, h) * 0.3;
   const rot = st.rotation;
 
-  // Inner glow ring
-  if (cfg.glow > 0) {
-    ctx.shadowColor = cfg.colors[0];
-    ctx.shadowBlur = cfg.glow * 30;
-  }
-
+  glowPass(ctx, w, h, cfg.glow, (g) => {
   for (let i = 0; i < count; i++) {
     const v = Math.pow(values[i], 0.9);
     const angle = rot + (i / count) * Math.PI * 2;
@@ -283,26 +380,26 @@ function renderRadial(ctx: CanvasRenderingContext2D, w: number, h: number, frame
     const x2 = cx + Math.cos(angle) * (baseR + len);
     const y2 = cy + Math.sin(angle) * (baseR + len);
     const color = gradientAt(cfg.colors, i / count);
-    ctx.strokeStyle = color;
-    ctx.lineWidth = Math.max(1.5, ((Math.PI * 2 * baseR) / count) * 0.62);
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(x1, y1);
-    ctx.lineTo(x2, y2);
-    ctx.stroke();
+    g.strokeStyle = color;
+    g.lineWidth = Math.max(1.5, ((Math.PI * 2 * baseR) / count) * 0.62);
+    g.lineCap = 'round';
+    g.beginPath();
+    g.moveTo(x1, y1);
+    g.lineTo(x2, y2);
+    g.stroke();
 
     if (cfg.mirrored) {
       const x3 = cx + Math.cos(angle) * (baseR - Math.min(baseR * 0.55, len * 0.4));
       const y3 = cy + Math.sin(angle) * (baseR - Math.min(baseR * 0.55, len * 0.4));
-      ctx.globalAlpha = 0.4 * cfg.fillOpacity;
-      ctx.beginPath();
-      ctx.moveTo(x1, y1);
-      ctx.lineTo(x3, y3);
-      ctx.stroke();
-      ctx.globalAlpha = cfg.fillOpacity;
+      g.globalAlpha = 0.4 * cfg.fillOpacity;
+      g.beginPath();
+      g.moveTo(x1, y1);
+      g.lineTo(x3, y3);
+      g.stroke();
+      g.globalAlpha = cfg.fillOpacity;
     }
   }
-  ctx.shadowBlur = 0;
+  });
 
   // Center pulse circle
   const pulse = 1 + energyOf(frame) * 0.35;
@@ -439,6 +536,313 @@ function buildSmoothPath(ctx: CanvasRenderingContext2D, pts: Array<[number, numb
   ctx.lineTo(pts[pts.length - 1][0], pts[pts.length - 1][1]);
 }
 
+/* ---------------------- Preset: Sparkles ---------------------- */
+
+function newSpark(w: number, h: number, burst: boolean, cx: number, cy: number): Spark {
+  const angle = Math.random() * Math.PI * 2;
+  const speed = burst ? 60 + Math.random() * 260 : Math.random() * 18;
+  return {
+    x: burst ? cx : Math.random() * w,
+    y: burst ? cy : Math.random() * h,
+    vx: Math.cos(angle) * speed,
+    vy: Math.sin(angle) * speed - (burst ? 0 : 6),
+    size: Math.min(w, h) * (0.012 + Math.random() * 0.03),
+    life: 0,
+    maxLife: 0.7 + Math.random() * 1.1,
+    rot: Math.random() * Math.PI,
+    spin: (Math.random() - 0.5) * 2.4,
+    hueIdx: Math.random(),
+  };
+}
+
+/** 4-point star flares: ambient twinkles plus a burst on every detected beat. */
+function renderSparkles(ctx: CanvasRenderingContext2D, w: number, h: number, frame: VisualizerFrame, st: ClipRenderState) {
+  const { cfg, dt } = frame;
+  const energy = energyOf(frame);
+  st.sparkPeak = Math.max(energy, st.sparkPeak - dt * 1.6);
+  const onset = energy > 0.4 && energy >= st.sparkPeak * 0.96;
+  const cap = Math.max(20, Math.min(600, cfg.particleCount));
+
+  if (onset && st.sparks.length < cap * 2) {
+    const n = Math.round(cap * 0.08 * (0.5 + energy));
+    // Bursts erupt from random points so they scatter across the frame
+    const bx = w * (0.15 + Math.random() * 0.7);
+    const by = h * (0.2 + Math.random() * 0.6);
+    for (let i = 0; i < n; i++) st.sparks.push(newSpark(w, h, true, bx, by));
+  }
+  // Ambient twinkle trickle
+  const ambient = Math.round(cap * 0.12);
+  let alive = 0;
+  for (const s of st.sparks) if (s.maxLife > 0 && s.vx * s.vx + s.vy * s.vy < 400) alive++;
+  if (alive < ambient) st.sparks.push(newSpark(w, h, false, 0, 0));
+
+  ctx.save();
+  for (let i = st.sparks.length - 1; i >= 0; i--) {
+    const s = st.sparks[i];
+    s.life += dt;
+    if (s.life > s.maxLife) {
+      st.sparks.splice(i, 1);
+      continue;
+    }
+    s.vx *= Math.pow(0.12, dt);
+    s.vy *= Math.pow(0.12, dt);
+    s.x += s.vx * dt;
+    s.y += s.vy * dt;
+    s.rot += s.spin * dt;
+    const lt = s.life / s.maxLife;
+    const twinkle = Math.sin(lt * Math.PI); // grow then shrink
+    const color = gradientAt(cfg.colors, s.hueIdx);
+    const draw = cfg.sparkShape === 'heart' ? drawHeartFlare : drawStar4;
+    draw(
+      ctx,
+      s.x,
+      s.y,
+      s.size * (0.4 + twinkle * (1 + energy * 0.8)) * (cfg.sparkShape === 'heart' ? 1.4 : 1),
+      color.startsWith('#') ? color : rgbToHex(color),
+      twinkle * cfg.fillOpacity,
+      s.rot
+    );
+  }
+  ctx.restore();
+}
+
+/* ---------------------- Preset: EQ Tower ---------------------- */
+
+const TOWER_PALETTE = ['#22ff6e', '#ffe14a', '#ff9a1f', '#ff2d55', '#2dd4ff', '#b45cff'];
+
+/** Segmented multi-colour LED columns (arcade equalizer tower). */
+function renderEqTower(ctx: CanvasRenderingContext2D, w: number, h: number, frame: VisualizerFrame, st: ClipRenderState) {
+  const { cfg, dt } = frame;
+  const cols = Math.max(4, Math.min(32, Math.round(cfg.barCount / 4)));
+  const target = sampleBand(frame.freqData!, frame.sampleRateHz, frame.analyserFftSize, cfg, cols);
+  const values = smoothValues(st, target, cfg.smoothing);
+  if (st.peaks.length !== cols) st.peaks = new Float32Array(cols);
+
+  const gap = Math.max(2, cfg.barSpacing * 2);
+  const colW = (w - gap * (cols + 1)) / cols;
+  const segs = 16;
+  const segGap = Math.max(1.5, h * 0.004);
+  const segH = (h * 0.96 - segGap * (segs - 1)) / segs;
+  const palette = cfg.colors.length >= 4 ? cfg.colors : TOWER_PALETTE;
+
+  const lits: number[] = [];
+  for (let c = 0; c < cols; c++) {
+    const v = Math.min(1, Math.pow(values[c], 0.8) * (0.6 + cfg.sensitivity * 0.5));
+    lits.push(Math.round(v * segs));
+    st.peaks[c] = Math.max(st.peaks[c] - dt * 0.7, v);
+  }
+  glowPass(ctx, w, h, cfg.glow, (g) => {
+    for (let c = 0; c < cols; c++) {
+      const lit = lits[c];
+      const x = gap + c * (colW + gap);
+      const color = palette[c % palette.length];
+      g.fillStyle = color;
+      for (let s = 0; s < segs; s++) {
+        const y = h * 0.98 - (s + 1) * segH - s * segGap;
+        g.globalAlpha = s < lit ? cfg.fillOpacity : cfg.fillOpacity * 0.08;
+        roundRect(g, x, y, colW, segH, Math.min(cfg.cornerRadius, segH / 2));
+        g.fill();
+      }
+      // Peak-hold cap
+      const ps = Math.min(segs - 1, Math.round(st.peaks[c] * segs));
+      if (ps > lit) {
+        g.globalAlpha = cfg.fillOpacity;
+        g.fillStyle = '#ffffff';
+        roundRect(g, x, h * 0.98 - (ps + 1) * segH - ps * segGap, colW, segH * 0.5, 1);
+        g.fill();
+      }
+    }
+  });
+}
+
+/* ---------------------- Preset: Ticker ---------------------- */
+
+/** Scrolling marquee band along the lower edge: colors[0] = band, colors[1] = text. */
+function renderTicker(ctx: CanvasRenderingContext2D, w: number, h: number, frame: VisualizerFrame, st: ClipRenderState) {
+  const { cfg } = frame;
+  const energy = energyOf(frame);
+  const bandH = Math.max(24, h * 0.075);
+  const y = h * 0.86;
+  const band = cfg.colors[0] ?? '#e11d2e';
+  const textColor = cfg.colors[1] ?? '#ffffff';
+
+  ctx.save();
+  ctx.globalAlpha = cfg.fillOpacity;
+  ctx.fillStyle = band;
+  ctx.fillRect(0, y, w, bandH);
+  // thin accent rails above and below
+  ctx.fillStyle = '#000000';
+  ctx.globalAlpha = cfg.fillOpacity * 0.85;
+  ctx.fillRect(0, y - bandH * 0.1, w, bandH * 0.06);
+  ctx.fillRect(0, y + bandH + bandH * 0.04, w, bandH * 0.06);
+  // beat flash on the band
+  if (energy > 0.3) {
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = Math.min(0.4, (energy - 0.3) * 0.8) * cfg.fillOpacity;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, y, w, bandH);
+    ctx.globalCompositeOperation = 'source-over';
+  }
+
+  const text = (cfg.ringText || 'LAY REMIX  ') + '   ';
+  ctx.font = `800 ${Math.round(bandH * 0.56)}px ${resolveCanvasFont()}`;
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left';
+  ctx.fillStyle = textColor;
+  ctx.globalAlpha = cfg.fillOpacity;
+  const unit = Math.max(40, ctx.measureText(text).width);
+  const offset = (st.rotation * 420) % unit;
+  ctx.beginPath();
+  ctx.rect(0, y, w, bandH);
+  ctx.clip();
+  for (let x = -offset; x < w; x += unit) ctx.fillText(text, x, y + bandH / 2 + bandH * 0.03);
+  ctx.restore();
+}
+
+/* ---------------------- Preset: Frame ---------------------- */
+
+/** Overlay frames: letterbox bars, corner brackets, neon square, pulsing heart, glitch beat bars. */
+function renderFrameOverlay(ctx: CanvasRenderingContext2D, w: number, h: number, frame: VisualizerFrame, st: ClipRenderState) {
+  void st;
+  const { cfg, t } = frame;
+  const energy = energyOf(frame);
+  const minDim = Math.min(w, h);
+  const c0 = cfg.colors[0] ?? '#ffffff';
+  const c1 = cfg.colors[1] ?? c0;
+  const lw = Math.max(1.5, cfg.lineWidth * (minDim / 540));
+  const glow = (c: string, k = 1) => {
+    if (cfg.glow > 0) {
+      ctx.shadowColor = c;
+      ctx.shadowBlur = cfg.glow * 22 * k;
+    }
+  };
+
+  switch (cfg.frameStyle ?? 'letterbox') {
+    case 'letterbox': {
+      const bar = h * 0.075;
+      ctx.fillStyle = '#000';
+      ctx.fillRect(0, 0, w, bar);
+      ctx.fillRect(0, h - bar, w, bar);
+      ctx.fillStyle = c0;
+      glow(c0, 0.6);
+      ctx.fillRect(0, bar, w, lw * (0.8 + energy));
+      ctx.fillRect(0, h - bar - lw * (0.8 + energy), w, lw * (0.8 + energy));
+      break;
+    }
+    case 'brackets': {
+      const inset = minDim * (0.045 - energy * 0.01);
+      const len = minDim * 0.09;
+      ctx.strokeStyle = c0;
+      ctx.lineWidth = lw;
+      ctx.lineCap = 'square';
+      glow(c0);
+      const corner = (x: number, y: number, dx: number, dy: number) => {
+        ctx.beginPath();
+        ctx.moveTo(x + dx * len, y);
+        ctx.lineTo(x, y);
+        ctx.lineTo(x, y + dy * len);
+        ctx.stroke();
+      };
+      corner(inset, inset, 1, 1);
+      corner(w - inset, inset, -1, 1);
+      corner(inset, h - inset, 1, -1);
+      corner(w - inset, h - inset, -1, -1);
+      break;
+    }
+    case 'square': {
+      const side = minDim * (0.74 + energy * 0.02);
+      const x = (w - side) / 2;
+      const y = (h - side) / 2;
+      ctx.lineJoin = 'round';
+      for (let i = 0; i < 2; i++) {
+        const pad = i * minDim * 0.022;
+        ctx.strokeStyle = i === 0 ? c0 : c1;
+        ctx.lineWidth = lw * (i === 0 ? 1.6 : 0.8);
+        glow(ctx.strokeStyle as string, i === 0 ? 1.4 : 0.8);
+        roundRect(ctx, x - pad, y - pad, side + pad * 2, side + pad * 2, minDim * 0.02);
+        ctx.stroke();
+      }
+      break;
+    }
+    case 'heart': {
+      const size = minDim * (0.3 + energy * 0.025);
+      ctx.lineJoin = 'round';
+      for (let i = 0; i < 2; i++) {
+        ctx.strokeStyle = i === 0 ? c0 : c1;
+        ctx.lineWidth = lw * (i === 0 ? 1.8 : 0.8);
+        glow(ctx.strokeStyle as string, i === 0 ? 1.5 : 0.8);
+        heartPath(ctx, w / 2, h / 2, size * (1 + i * 0.07));
+        ctx.stroke();
+      }
+      break;
+    }
+    case 'beatBars': {
+      const n = Math.floor(t * 14);
+      const rnd = (k: number) => {
+        const x = Math.sin(n * 91.7 + k * 12.9898) * 43758.5453;
+        return x - Math.floor(x);
+      };
+      const hh = h * (0.025 + energy * 0.055);
+      ctx.fillStyle = c0;
+      ctx.fillRect(0, 0, w, hh * (0.6 + rnd(1)));
+      ctx.fillRect(0, h - hh * (0.6 + rnd(2)), w, hh * (0.6 + rnd(2)));
+      ctx.fillStyle = c1;
+      ctx.fillRect(w * rnd(3), 0, w * 0.2 * rnd(4), hh * 0.5);
+      ctx.fillRect(w * rnd(5), h - hh * 0.5, w * 0.2 * rnd(6), hh * 0.5);
+      break;
+    }
+  }
+  ctx.shadowBlur = 0;
+}
+
+/* ---------------------- Preset: HUD ---------------------- */
+
+/** "Title + thin bar" lockup: a hairline with a live mini-EQ in the middle, corner EQ clusters and ticks. */
+function renderHud(ctx: CanvasRenderingContext2D, w: number, h: number, frame: VisualizerFrame, st: ClipRenderState) {
+  const { cfg } = frame;
+  const n = 24;
+  const target = sampleBand(frame.freqData!, frame.sampleRateHz, frame.analyserFftSize, cfg, n);
+  const values = smoothValues(st, target, cfg.smoothing);
+  const c0 = cfg.colors[0];
+  const c1 = gradientAt(cfg.colors, 1);
+  const minDim = Math.min(w, h);
+  const lw = Math.max(1, minDim * 0.0025);
+
+  glowPass(ctx, w, h, cfg.glow * 0.6, (g) => {
+  const miniEq = (g: CanvasRenderingContext2D, x: number, y: number, count: number, bw: number, maxH: number, from: number, flip: boolean) => {
+    for (let i = 0; i < count; i++) {
+      const v = Math.pow(values[(from + i) % n], 0.85);
+      const bh = Math.max(lw * 2, v * maxH);
+      g.fillStyle = gradientAt(cfg.colors, i / Math.max(1, count - 1));
+      g.fillRect(x + i * bw * 1.7, flip ? y : y - bh, bw, bh);
+    }
+  };
+
+  // Hairline across the lower third, broken by a centre cluster
+  const ly = h * 0.78;
+  const gapW = minDim * 0.16;
+  g.fillStyle = c0;
+  g.globalAlpha = cfg.fillOpacity * 0.7;
+  g.fillRect(w * 0.1, ly, w * 0.4 - gapW / 2 - w * 0.1, lw);
+  g.fillRect(w * 0.5 + gapW / 2, ly, w * 0.4 - gapW / 2, lw);
+  g.globalAlpha = cfg.fillOpacity;
+  // end ticks
+  g.fillStyle = c1;
+  g.fillRect(w * 0.1, ly - lw * 3, lw * 1.5, lw * 7);
+  g.fillRect(w * 0.9 - lw * 1.5, ly - lw * 3, lw * 1.5, lw * 7);
+  // centre mini EQ
+  const bw = Math.max(2, minDim * 0.006);
+  const cw = 12 * bw * 1.7;
+  miniEq(g, w / 2 - cw / 2, ly + lw * 4, 12, bw, minDim * 0.06, 0, false);
+  miniEq(g, w / 2 - cw / 2, ly - lw * 2 + lw, 12, bw, minDim * 0.03, 6, true);
+
+  // Corner mini-EQs (bottom-left, top-right)
+  const m = minDim * 0.04;
+  miniEq(g, m, h - m, 8, bw * 1.4, minDim * 0.07, 2, false);
+  miniEq(g, w - m - 8 * bw * 1.4 * 1.7, m + minDim * 0.07, 8, bw * 1.4, minDim * 0.07, 10, false);
+  });
+}
+
 /* ---------------------- Preset: Particles ---------------------- */
 
 function renderParticles(ctx: CanvasRenderingContext2D, w: number, h: number, frame: VisualizerFrame, st: ClipRenderState) {
@@ -466,10 +870,6 @@ function renderParticles(ctx: CanvasRenderingContext2D, w: number, h: number, fr
   }
   // Remove extras
   if (st.particles.length > target) st.particles.length = target;
-
-  if (cfg.glow > 0) {
-    ctx.shadowBlur = cfg.glow * 18;
-  }
 
   const bandSample = sampleBand(frame.freqData!, frame.sampleRateHz, frame.analyserFftSize, cfg, 8);
   const beatPush = 1 + energy * 1.8;
@@ -506,14 +906,9 @@ function renderParticles(ctx: CanvasRenderingContext2D, w: number, h: number, fr
       p.life = p.maxLife + 1;
     }
     const alpha = Math.max(0, 1 - p.life / p.maxLife) * cfg.fillOpacity;
-    const color = gradientAt(cfg.colors, p.hueIdx);
-    ctx.fillStyle = rgba(color.startsWith('#') ? color : rgbToHex(color), alpha);
-    ctx.shadowColor = color;
-    ctx.beginPath();
-    ctx.arc(p.x, p.y, p.size * (1 + energy * 0.8), 0, Math.PI * 2);
-    ctx.fill();
+    const color = quantColor(cfg.colors, p.hueIdx);
+    glowDot(ctx, p.x, p.y, p.size * (1 + energy * 0.8) * (cfg.glow > 0 ? 1 : 0.7), color, alpha);
   }
-  ctx.shadowBlur = 0;
 
   // Beat shockwave
   if (energy > 0.55) {
@@ -525,6 +920,12 @@ function renderParticles(ctx: CanvasRenderingContext2D, w: number, h: number, fr
     ctx.stroke();
     ctx.globalAlpha = cfg.fillOpacity;
   }
+}
+
+/** Colour from the palette snapped to 8 steps so sprite caches stay small. */
+function quantColor(colors: string[], t: number): string {
+  const c = gradientAt(colors, Math.round(t * 7) / 7);
+  return c.startsWith('#') ? c : rgbToHex(c);
 }
 
 function rgbToHex(rgb: string): string {
@@ -661,10 +1062,6 @@ function renderLyricRing(ctx: CanvasRenderingContext2D, w: number, h: number, fr
       ctx.strokeStyle = gradientAt(colors, i / count);
       ctx.globalAlpha = cfg.fillOpacity * (0.5 + v * 0.5);
       ctx.lineWidth = Math.max(1.5, minDim * 0.006);
-      if (cfg.glow > 0) {
-        ctx.shadowColor = colors[0];
-        ctx.shadowBlur = cfg.glow * 14 * (0.4 + v);
-      }
       ctx.beginPath();
       ctx.moveTo(x1, y1);
       ctx.lineTo(x2, y2);
@@ -811,7 +1208,6 @@ function drawEmbers(ctx: CanvasRenderingContext2D, w: number, h: number, frame: 
 
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
-  if (cfg.glow > 0) ctx.shadowBlur = cfg.glow * 12;
   for (const e of st.embers) {
     e.life += dt;
     if (e.life > e.maxLife || e.y < -20) {
@@ -829,12 +1225,8 @@ function drawEmbers(ctx: CanvasRenderingContext2D, w: number, h: number, frame: 
     e.y += e.vy * dt * boost;
     const lifeT = e.life / e.maxLife;
     const alpha = Math.max(0, (1 - lifeT) * (0.35 + energy * 0.5)) * cfg.fillOpacity;
-    const color = gradientAt(colors, 1 - lifeT);
-    ctx.fillStyle = rgba(color.startsWith('#') ? color : rgbToHex(color), alpha);
-    ctx.shadowColor = color;
-    ctx.beginPath();
-    ctx.arc(e.x, e.y, e.size * (1 + energy * 0.7), 0, Math.PI * 2);
-    ctx.fill();
+    const color = quantColor(colors, 1 - lifeT);
+    glowDot(ctx, e.x, e.y, e.size * (1 + energy * 0.7), color, alpha);
   }
   ctx.restore();
 }

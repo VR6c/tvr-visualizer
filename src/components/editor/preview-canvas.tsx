@@ -1,12 +1,13 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Pause, Play, Repeat, SkipBack, Square } from 'lucide-react';
+import { Gauge, Pause, Play, Repeat, SkipBack, Square } from 'lucide-react';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
-import { useEditor, pauseHistory, resumeHistory } from '@/lib/editor/store';
+import { useEditor, pauseHistory, resumeHistory, PREVIEW_QUALITY_SCALE, type PreviewQuality } from '@/lib/editor/store';
 import { AudioEngine } from '@/lib/editor/audio-engine';
-import { renderFrame } from '@/lib/editor/compositor';
+import { pruneClipCaches, renderFrame } from '@/lib/editor/compositor';
 import { formatTime } from '@/lib/editor/media';
 import { projectEndSec } from '@/lib/editor/types';
 
@@ -30,6 +31,7 @@ export default function PreviewCanvas() {
   const isExporting = useEditor((s) => s.isExporting);
   const loop = useEditor((s) => s.loop);
   const selectedClipIds = useEditor((s) => s.selectedClipIds);
+  const previewQuality = useEditor((s) => s.previewQuality);
 
   // Keep latest values in refs for the rAF loop (avoids re-creating the loop)
   const stateRef = useRef({ project, assets, isPlaying, isExporting, loop });
@@ -122,14 +124,30 @@ export default function PreviewCanvas() {
     let raf = 0;
     let lastPlayheadWrite = 0;
 
+    // Paused redraw bookkeeping: only repaint when something changed (or a frame is still loading)
+    let lastSig = '';
+    let lastSettled = false;
+    let lastAnimated = false;
+    let lastDrawMs = 0;
+    let frameCount = 0;
+    const onFontsDone = () => {
+      lastSig = '';
+    };
+    document.fonts?.addEventListener?.('loadingdone', onFontsDone);
+
     const loopFn = () => {
       raf = requestAnimationFrame(loopFn);
       const canvas = canvasRef.current;
       if (!canvas) return;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return;
 
       const { project: proj, assets: currentAssets, isPlaying: playing, isExporting: exporting, loop: looping } = stateRef.current;
+      // The exporter owns the compositor while it runs; drawing here too would fight over video seeks and effect state
+      if (exporting) {
+        lastSig = ''; // force a repaint when the export ends
+        return;
+      }
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
       const total = Math.max(proj.durationSec, projectEndSec(proj));
 
       let t = useEditor.getState().playhead;
@@ -159,8 +177,9 @@ export default function PreviewCanvas() {
         }
       }
 
-      // Sync canvas internal resolution to project dimensions (capped)
-      const scaleCap = Math.min(1, MAX_PREVIEW_DIM / Math.max(proj.width, proj.height));
+      // Sync canvas internal resolution to project dimensions (capped, scaled by the preview quality setting)
+      const qualityScale = PREVIEW_QUALITY_SCALE[useEditor.getState().previewQuality];
+      const scaleCap = Math.min(1, MAX_PREVIEW_DIM / Math.max(proj.width, proj.height)) * qualityScale;
       const cw = Math.round(proj.width * scaleCap);
       const ch = Math.round(proj.height * scaleCap);
       if (canvas.width !== cw || canvas.height !== ch) {
@@ -168,10 +187,23 @@ export default function PreviewCanvas() {
         canvas.height = ch;
       }
 
+      if (!playing) {
+        const sig = `${t}|${cw}x${ch}|${proj.updatedAt}|${proj.tracks.length}|${currentAssets.length}`;
+        const nowMs = performance.now();
+        const changed = sig !== lastSig || canvas.dataset.dirty === '1';
+        // Static, fully loaded frames are not redrawn; animated content (visualizers) idles at ~15 fps
+        const idleRedraw = lastAnimated && nowMs - lastDrawMs > 66;
+        if (!changed && lastSettled && !idleRedraw) return;
+        lastSig = sig;
+        canvas.dataset.dirty = '0';
+      }
+      lastDrawMs = performance.now();
+      if (++frameCount % 600 === 0) pruneClipCaches(proj);
+
       // Draw in project coordinate space scaled to the (capped) preview canvas
       ctx.save();
       ctx.setTransform(cw / proj.width, 0, 0, ch / proj.height, 0, 0);
-      renderFrame(ctx, proj, currentAssets, t, {
+      const result = renderFrame(ctx, proj, currentAssets, t, {
         quality: 1,
         energyProvider: (minHz, maxHz) => AudioEngine.bandEnergy(minHz, maxHz),
         wallTime: performance.now() / 1000,
@@ -181,9 +213,14 @@ export default function PreviewCanvas() {
         scrubbing: !playing && !exporting,
       });
       ctx.restore();
+      lastSettled = result.settled;
+      lastAnimated = result.animated;
     };
     raf = requestAnimationFrame(loopFn);
-    return () => cancelAnimationFrame(raf);
+    return () => {
+      cancelAnimationFrame(raf);
+      document.fonts?.removeEventListener?.('loadingdone', onFontsDone);
+    };
   }, []);
 
   /* ----------------------- Display size fitting ----------------------- */
@@ -322,6 +359,22 @@ export default function PreviewCanvas() {
             </TooltipTrigger>
             <TooltipContent>Loop playback</TooltipContent>
           </Tooltip>
+
+          <Select value={previewQuality} onValueChange={(v) => useEditor.getState().setPreviewQuality(v as PreviewQuality)}>
+            <SelectTrigger
+              aria-label="Preview quality"
+              title="Preview quality (export is always full resolution)"
+              className="h-9 w-[74px] gap-1 border-zinc-800 bg-zinc-950/60 px-2 text-[11px] sm:h-7"
+            >
+              <Gauge className="h-3 w-3 shrink-0 text-zinc-400" aria-hidden="true" />
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent className="border-zinc-800 bg-zinc-900 text-zinc-100">
+              <SelectItem value="full">Full</SelectItem>
+              <SelectItem value="half">Half</SelectItem>
+              <SelectItem value="quarter">Quarter</SelectItem>
+            </SelectContent>
+          </Select>
 
           <TimeDisplay duration={duration} fps={project.fps} />
 

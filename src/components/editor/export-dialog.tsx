@@ -143,7 +143,6 @@ export default function ExportDialog() {
 
   const handleExport = async () => {
     if (empty || isExporting) return;
-    const ext = container === 'webm' ? 'webm' : 'mp4';
     setExporting(true, 0);
     setStats({ elapsed: 0, remaining: endSec, frame: 0 });
 
@@ -156,6 +155,7 @@ export default function ExportDialog() {
     try {
       const blob = await handle.promise;
       if (blob) {
+        const ext = blob.type.includes('webm') ? 'webm' : 'mp4';
         downloadBlob(blob, `${sanitizeFilename(project.name)}-${resolution}p.${ext}`);
         toast.success('Export complete - file downloaded');
         setExportOpen(false);

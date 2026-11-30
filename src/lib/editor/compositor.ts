@@ -2,7 +2,9 @@
 
 import { Asset, ClipFX, ClipTransition, DEFAULT_VISUALIZER, Project, TimelineClip, Track, evalTransform, projectEndSec } from './types';
 import { AudioEngine } from './audio-engine';
-import { renderVisualizer } from './visualizer';
+import { pruneVisualizerStates, renderVisualizer } from './visualizer';
+import { beatEnvelope, drawFireAura, drawTextGlint, pruneVfxState, resetVfxState, usesBeatFx } from './vfx';
+import { cutoutFailed, getCutoutCanvas, pruneCutoutClips } from './cutout';
 
 /**
  * Multi-layer compositor (FR architecture section 3):
@@ -23,7 +25,31 @@ export interface RenderOptions {
   playing?: boolean;
   /** Interactive scrub: never queue a seek while the previous one is still decoding */
   scrubbing?: boolean;
+  /** Offline export: every frame must be exact (no throttled cutout mattes, no live video seeking) */
+  exact?: boolean;
 }
+
+export interface RenderResult {
+  /** False while something (video seek, image decode, cutout matte) is still loading and a redraw is needed */
+  settled: boolean;
+  /** True when the frame contains time-based animation (visualizers, flames, glint) */
+  animated: boolean;
+}
+
+const idleBuffers = new Map<string, Uint8Array>();
+function idleFreq(n: number): Uint8Array {
+  let b = idleBuffers.get(`f${n}`);
+  if (!b) idleBuffers.set(`f${n}`, (b = new Uint8Array(n)));
+  return b;
+}
+function idleTime(n: number): Uint8Array {
+  let b = idleBuffers.get(`t${n}`);
+  if (!b) idleBuffers.set(`t${n}`, (b = new Uint8Array(n).fill(128)));
+  return b;
+}
+
+let renderPending = false;
+let renderAnimated = false;
 
 let grainPattern: CanvasPattern | null = null;
 let grainCanvas: HTMLCanvasElement | null = null;
@@ -281,16 +307,19 @@ export function renderFrame(
   assets: Asset[],
   t: number,
   opts: RenderOptions = {}
-) {
+): RenderResult {
   const W = project.width;
   const H = project.height;
+  renderPending = false;
+  renderAnimated = false;
   ctx.save();
   ctx.clearRect(0, 0, W, H);
   ctx.fillStyle = project.bgColor || '#0b0b0f';
   ctx.fillRect(0, 0, W, H);
 
-  const tracks = [...project.tracks].reverse(); // bottom track first
-  for (const track of tracks) {
+  // Bottom track first (the array is top -> bottom)
+  for (let ti = project.tracks.length - 1; ti >= 0; ti--) {
+    const track = project.tracks[ti];
     if (!track.visible) continue;
     const clip = activeClipAt(track, t);
     if (!clip) continue;
@@ -313,6 +342,7 @@ export function renderFrame(
     }
   }
   ctx.restore();
+  return { settled: !renderPending, animated: renderAnimated };
 }
 
 /* --------------------------- Media clips --------------------------- */
@@ -341,13 +371,17 @@ function drawMediaClip(
   const asset = assets.find((a) => a.id === clip.assetId);
   if (!asset) return;
 
-  let source: HTMLVideoElement | HTMLImageElement | null = null;
+  let source: CanvasImageSource | null = null;
   let sw = 0;
   let sh = 0;
 
   if (asset.kind === 'video') {
     const el = AudioEngine.getVideoEl(asset);
-    if (!el || !el.videoWidth) return;
+    if (!el || !el.videoWidth) {
+      if (asset.url) renderPending = true;
+      return;
+    }
+    if (el.seeking || el.readyState < 2) renderPending = true;
     // Sync playback position with timeline (drift-corrected)
     const targetSrcTime = Math.max(0, Math.min(clip.inPointSec + (t - clip.startSec) * (clip.speed || 1), (asset.durationSec ?? 0) - 0.01));
     const drift = Math.abs(el.currentTime - targetSrcTime);
@@ -375,18 +409,40 @@ function drawMediaClip(
     sh = el.videoHeight;
   } else if (asset.kind === 'image' && asset.url) {
     const el = imageCache(asset);
-    if (!el) return;
+    if (!el) {
+      renderPending = true;
+      return;
+    }
     source = el;
     sw = el.naturalWidth;
     sh = el.naturalHeight;
   }
   if (!source || !sw || !sh) return;
 
+  // Subject cutout (alpha matte): swap the raw source for the masked canvas
+  if (clip.cutout?.enabled) {
+    const frameKey = asset.kind === 'video' ? Math.round((source as HTMLVideoElement).currentTime * 30) : 0;
+    const cut = getCutoutCanvas(clip.id, asset, source as HTMLImageElement | HTMLVideoElement, sw, sh, clip.cutout, frameKey, Boolean(opts.exact));
+    if (cut) {
+      source = cut;
+      sw = cut.width;
+      sh = cut.height;
+    } else if (!cutoutFailed()) {
+      renderPending = true; // matte still computing; draw nothing rather than the un-matted frame
+      return;
+    } // model failed to load: show the original so the clip is not silently missing
+  }
+  // Two-tone look wash (applied inside an isolated canvas so lower layers stay untouched)
+  if (clip.fx?.tint && clip.fx.tint.amount > 0) {
+    source = tintedSource(clip.id, source, sw, sh, clip.fx.tint);
+  }
+
   const tr = evalTransform(clip.transform, t - clip.startSec);
   const energy = clip.audioReactive?.enabled && opts.energyProvider
     ? opts.energyProvider(clip.audioReactive.bandMinHz, clip.audioReactive.bandMaxHz)
     : 0;
-  const audioScale = 1 + energy * (clip.audioReactive?.amount ?? 0);
+  const beat = usesBeatFx(clip) ? beatEnvelope(clip.id, t, opts.energyProvider) : 0;
+  const audioScale = 1 + energy * (clip.audioReactive?.amount ?? 0) + (clip.fx?.punch ?? 0) * 0.14 * beat;
   const scalePct = (tr.scale * audioScale) / 100;
 
   ctx.save();
@@ -413,11 +469,20 @@ function drawMediaClip(
   applyGrade(ctx, clip);
 
   // Cover-fit the source into the project frame
-  const cover = Math.max(project.width / sw, project.height / sh);
+  // 'rect' crop = square-cropped photo (short side fills the square), used for cover art / framed photos
+  const squareSide = Math.min(project.width, project.height);
+  const cover = tr.crop === 'rect'
+    ? Math.max(squareSide / sw, squareSide / sh)
+    : Math.max(project.width / sw, project.height / sh);
   const dw = sw * cover;
   const dh = sh * cover;
 
   // Crop masking (FR-2.4)
+  if (tr.crop === 'rect') {
+    ctx.beginPath();
+    ctx.rect(-squareSide / 2, -squareSide / 2, squareSide, squareSide);
+    ctx.clip();
+  }
   if (tr.crop === 'circle') {
     const r = Math.min(project.width, project.height) / 2;
     ctx.beginPath();
@@ -425,8 +490,19 @@ function drawMediaClip(
     ctx.clip();
   }
 
-  // Chromatic aberration (FR-5.1) - offset multi-draw
-  const chroma = clip.fx?.chroma ?? 0;
+  // Fire aura: flames hugging the subject silhouette, behind it
+  if ((clip.fx?.fireAura ?? 0) > 0) {
+    renderAnimated = true;
+    const bass = opts.energyProvider ? Math.min(1, opts.energyProvider(20, 150)) : 0;
+    const prevFilter = ctx.filter;
+    ctx.filter = 'none';
+    drawFireAura(ctx, clip.id, source, sw, sh, dw, dh, (clip.fx!.fireAura ?? 0) * (tr.opacity / 100), bass, t);
+    ctx.filter = prevFilter;
+    ctx.globalAlpha = tr.opacity / 100;
+  }
+
+  // Chromatic aberration (FR-5.1) + beat-driven RGB split - offset multi-draw
+  const chroma = (clip.fx?.chroma ?? 0) + (clip.fx?.rgbSplit ?? 0) * beat * 4;
   if (chroma > 0 && clip.fx) {
     const off = chroma * 6;
     ctx.globalCompositeOperation = 'screen';
@@ -454,6 +530,17 @@ function drawMediaClip(
 
   ctx.filter = 'none';
 
+  // Beat flash: additive re-draw of the subject
+  if ((clip.fx?.flash ?? 0) > 0 && beat > 0.02) {
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = (tr.opacity / 100) * Math.min(1, clip.fx!.flash! * beat * 0.9);
+    ctx.filter = 'brightness(2.2)';
+    ctx.drawImage(source, -dw / 2, -dh / 2, dw, dh);
+    ctx.filter = 'none';
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = tr.opacity / 100;
+  }
+
   // Glow (FR-5.1) via shadow overlay pass
   if (clip.fx?.glow && clip.fx.glow > 0) {
     ctx.globalCompositeOperation = 'lighter';
@@ -469,6 +556,46 @@ function drawMediaClip(
   if (clip.fx) {
     drawPostFX(ctx, project, clip, t);
   }
+}
+
+/** Isolated per-clip canvas with a two-tone wash applied only over the drawn pixels. */
+const tintCanvases = new Map<string, HTMLCanvasElement>();
+
+function tintedSource(
+  clipId: string,
+  source: CanvasImageSource,
+  sw: number,
+  sh: number,
+  tint: { from: string; to: string; amount: number }
+): CanvasImageSource {
+  const scale = Math.min(1, 1280 / Math.max(sw, sh));
+  const cw = Math.max(2, Math.round(sw * scale));
+  const ch = Math.max(2, Math.round(sh * scale));
+  let c = tintCanvases.get(clipId);
+  if (!c) {
+    c = document.createElement('canvas');
+    tintCanvases.set(clipId, c);
+  }
+  if (c.width !== cw || c.height !== ch) {
+    c.width = cw;
+    c.height = ch;
+  }
+  const g = c.getContext('2d');
+  if (!g) return source;
+  g.globalCompositeOperation = 'source-over';
+  g.globalAlpha = 1;
+  g.clearRect(0, 0, cw, ch);
+  g.drawImage(source, 0, 0, cw, ch);
+  g.globalCompositeOperation = 'source-atop';
+  const grad = g.createLinearGradient(0, 0, 0, ch);
+  grad.addColorStop(0, tint.to);
+  grad.addColorStop(1, tint.from);
+  g.globalAlpha = Math.min(0.8, tint.amount);
+  g.fillStyle = grad;
+  g.fillRect(0, 0, cw, ch);
+  g.globalAlpha = 1;
+  g.globalCompositeOperation = 'source-over';
+  return c;
 }
 
 function gradeFilterOnly(clip: TimelineClip): string {
@@ -590,7 +717,8 @@ function drawTextClip(
   const energy = clip.audioReactive?.enabled && opts.energyProvider
     ? opts.energyProvider(clip.audioReactive.bandMinHz, clip.audioReactive.bandMaxHz)
     : 0;
-  const scalePct = (tr.scale * (1 + energy * (clip.audioReactive?.amount ?? 0))) / 100;
+  const beat = usesBeatFx(clip) ? beatEnvelope(clip.id, t, opts.energyProvider) : 0;
+  const scalePct = (tr.scale * (1 + energy * (clip.audioReactive?.amount ?? 0) + (clip.fx?.punch ?? 0) * 0.14 * beat)) / 100;
 
   // Shake FX (same audio-gated pattern as media clips, FR-5.1)
   let shakeX = 0;
@@ -683,6 +811,12 @@ function drawTextClip(
     ctx.fillText(line, 0, y);
     ctx.shadowBlur = 0;
     ctx.shadowOffsetY = 0;
+
+    if ((cfg.glint ?? 0) > 0) {
+      renderAnimated = true;
+      const bass = opts.energyProvider ? Math.min(1, opts.energyProvider(20, 150)) : 0;
+      drawTextGlint(ctx, line, 0, y, tw, fontSize, cfg.align, cfg.glint ?? 0, t, bass);
+    }
   });
 
   ctx.restore();
@@ -702,12 +836,13 @@ function drawVisualizerClip(
   opts: RenderOptions
 ) {
   const cfg = clip.visualizer ?? DEFAULT_VISUALIZER;
+  renderAnimated = true;
   const engine = AudioEngine;
   engine.ensureAnalyser(cfg.fftSize);
   // Analyser only exists after the first play; until then draw the idle (silent) visualizer
   const fftSize = Math.max(512, Math.min(8192, cfg.fftSize));
-  const freq = engine.getFreqData() ?? new Uint8Array(fftSize / 2);
-  const time = engine.getTimeData() ?? new Uint8Array(fftSize).fill(128);
+  const freq = engine.getFreqData() ?? idleFreq(fftSize / 2);
+  const time = engine.getTimeData() ?? idleTime(fftSize);
   const energy = engine.bandEnergy(cfg.minHz, cfg.maxHz);
 
   const wallTime = opts.wallTime ?? performance.now() / 1000;
@@ -715,7 +850,8 @@ function drawVisualizerClip(
   lastWallTime = wallTime;
 
   const tr = evalTransform(clip.transform, t - clip.startSec);
-  const scalePct = tr.scale / 100;
+  const beat = usesBeatFx(clip) ? beatEnvelope(clip.id, t, opts.energyProvider) : 0;
+  const scalePct = (tr.scale * (1 + (clip.fx?.punch ?? 0) * 0.14 * beat)) / 100;
   const fxFilter = visualFxFilter(clip.fx);
   ctx.save();
   // Visualizers draw in absolute frame coordinates, so transform about the frame center
@@ -734,7 +870,7 @@ function drawVisualizerClip(
     freqData: freq,
     timeData: time,
     sampleRateHz: engine.sampleHz(),
-    analyserFftSize: engine.analyser?.fftSize ?? 4096,
+    analyserFftSize: engine.analyserSize(),
     energy,
     dt,
     t,
@@ -751,6 +887,16 @@ export function computeDuration(project: Project): number {
   return Math.max(1, end);
 }
 
+/** Free per-clip scratch canvases/state for clips that were deleted. */
+export function pruneClipCaches(project: Project) {
+  const live = new Set(project.tracks.flatMap((t) => t.clips.map((c) => c.id)));
+  for (const id of tintCanvases.keys()) if (!live.has(id)) tintCanvases.delete(id);
+  pruneCutoutClips(live);
+  pruneVfxState(live);
+  pruneVisualizerStates(live);
+}
+
 export function resetCompositorCaches() {
   lastWallTime = 0;
+  resetVfxState();
 }

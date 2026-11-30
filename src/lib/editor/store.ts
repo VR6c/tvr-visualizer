@@ -88,6 +88,8 @@ export function makeDefaultProject(): Project {
 
 /** Active panel shown by the mobile single-view shell (< md viewport). */
 export type MobileView = 'media' | 'preview' | 'timeline' | 'inspector';
+export type PreviewQuality = 'full' | 'half' | 'quarter';
+export const PREVIEW_QUALITY_SCALE: Record<PreviewQuality, number> = { full: 1, half: 0.5, quarter: 0.25 };
 
 export interface EditorState {
   project: Project;
@@ -108,6 +110,8 @@ export interface EditorState {
   exportOpen: boolean;
   isExporting: boolean;
   exportProgress: number;
+  /** Preview render resolution (does not affect export) */
+  previewQuality: PreviewQuality;
 
   // Selection (not undoable)
   selectedClipIds: string[];
@@ -195,6 +199,7 @@ export interface EditorState {
   setMobileView: (view: MobileView) => void;
   setExportOpen: (open: boolean) => void;
   setExporting: (exporting: boolean, progress?: number) => void;
+  setPreviewQuality: (q: PreviewQuality) => void;
 }
 
 function cloneKV(kv: KeyframedValue): KeyframedValue {
@@ -257,6 +262,7 @@ function createEditorStore() {
       exportOpen: false,
       isExporting: false,
       exportProgress: 0,
+      previewQuality: 'full',
 
       selectedClipIds: [],
       selectedAssetId: null,
@@ -873,6 +879,7 @@ function createEditorStore() {
       setRightTab: (tab) => set({ rightTab: tab }),
       setMobileView: (view) => set({ mobileView: view }),
       setExportOpen: (open) => set({ exportOpen: open }),
+      setPreviewQuality: (previewQuality) => set({ previewQuality }),
       setExporting: (exporting, progress) =>
         set((s) => ({ isExporting: exporting, exportProgress: progress ?? s.exportProgress })),
     }),
@@ -896,6 +903,14 @@ function createEditorStore() {
 const storeRef = globalThis as unknown as { __tvrEditorStore?: ReturnType<typeof createEditorStore> };
 export const useEditor = storeRef.__tvrEditorStore ?? createEditorStore();
 if (process.env.NODE_ENV !== 'production') {
+  if (storeRef.__tvrEditorStore) {
+    // A hot-reloaded store predates newly added actions/fields: copy only the missing ones (project data is untouched)
+    const current = useEditor.getState() as unknown as Record<string, unknown>;
+    const fresh = createEditorStore().getState() as unknown as Record<string, unknown>;
+    const missing: Record<string, unknown> = {};
+    for (const key of Object.keys(fresh)) if (!(key in current)) missing[key] = fresh[key];
+    if (Object.keys(missing).length) useEditor.setState(missing as never);
+  }
   storeRef.__tvrEditorStore = useEditor;
 }
 
@@ -946,9 +961,10 @@ function cloneClipSafe(c: TimelineClip): TimelineClip {
     visualizer: c.visualizer ? { ...c.visualizer, colors: [...c.visualizer.colors] } : undefined,
     text: c.text ? { ...c.text } : undefined,
     fx: c.fx
-      ? { ...c.fx, grade: { ...c.fx.grade } }
+      ? { ...c.fx, grade: { ...c.fx.grade }, tint: c.fx.tint ? { ...c.fx.tint } : undefined }
       : undefined,
     audioReactive: c.audioReactive ? { ...c.audioReactive } : undefined,
+    cutout: c.cutout ? { ...c.cutout } : undefined,
   };
 }
 

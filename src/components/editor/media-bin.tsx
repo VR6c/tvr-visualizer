@@ -26,6 +26,7 @@ import {
 import { AudioEngine } from '@/lib/editor/audio-engine';
 import { formatBytes, formatTime, generateDemoBeat, importFile } from '@/lib/editor/media';
 import { loadVfxDemoScene } from '@/lib/editor/demo-scene';
+import TemplatesDialog from '@/components/editor/templates-dialog';
 import { deleteAssetBlob, persistAssetBlob } from '@/lib/editor/persistence';
 import { useEditor } from '@/lib/editor/store';
 import type { Asset } from '@/lib/editor/types';
@@ -355,6 +356,7 @@ export default function MediaBin() {
 
       {/* Bottom actions */}
       <div className="shrink-0 space-y-1.5 border-t border-zinc-800 p-2">
+        <TemplatesDialog />
         <Button
           variant="secondary"
           size="sm"

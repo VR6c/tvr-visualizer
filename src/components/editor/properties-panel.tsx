@@ -64,12 +64,16 @@ import {
   TransitionType,
   VisualizerConfig,
   WaveStyle,
+  DEFAULT_CUTOUT,
   DEFAULT_FX,
   DEFAULT_TEXT,
   DEFAULT_VISUALIZER,
   evalKeyframed,
 } from '@/lib/editor/types';
 import { formatTime } from '@/lib/editor/media';
+import { AudioEngine } from '@/lib/editor/audio-engine';
+import { getCutoutStatus, prepareCutout, subscribeCutout } from '@/lib/editor/cutout';
+import { LOOKS, lookPatch } from '@/lib/editor/looks';
 
 /* ------------------------------ Constants ------------------------------ */
 
@@ -351,6 +355,31 @@ function ClipInspector({ clip }: { clip: TimelineClip }) {
   const fx = clip.fx ?? DEFAULT_FX;
   const updGrade = (k: keyof ColorGrade, v: number) => {
     updateFX(clip.id, { grade: { ...(clip.fx?.grade ?? DEFAULT_FX.grade), [k]: v } });
+  };
+
+  // Subject cutout (media clips only)
+  const clipAsset = clip.assetId ? assets.find((a) => a.id === clip.assetId) : undefined;
+  const canCutout = isVideo && Boolean(clipAsset && (clipAsset.kind === 'video' || clipAsset.kind === 'image'));
+  const cutout = clip.cutout ?? DEFAULT_CUTOUT;
+  const cutoutStatus = React.useSyncExternalStore(subscribeCutout, getCutoutStatus, () => 'idle' as const);
+  const updCutout = (patch: Partial<typeof DEFAULT_CUTOUT>) => {
+    updateClip(clip.id, { cutout: { ...cutout, ...patch } });
+  };
+  const toggleCutout = async (enabled: boolean) => {
+    updCutout({ enabled });
+    if (!enabled || !clipAsset) return;
+    let el: HTMLImageElement | HTMLVideoElement | null = null;
+    if (clipAsset.kind === 'video') el = AudioEngine.getVideoEl(clipAsset);
+    else if (clipAsset.url) {
+      el = new Image();
+      el.src = clipAsset.url;
+      await el.decode().catch(() => undefined);
+    }
+    await prepareCutout(clipAsset, el);
+  };
+  const applyLook = (id: string) => {
+    const look = LOOKS.find((l) => l.id === id);
+    if (look) updateFX(clip.id, lookPatch(look));
   };
 
   // Transitions (FR-2.6)
@@ -811,6 +840,11 @@ function ClipInspector({ clip }: { clip: TimelineClip }) {
                 <SelectItem value="particles">Particle Field</SelectItem>
                 <SelectItem value="mesh3d">3D Mesh</SelectItem>
                 <SelectItem value="lyricRing">Lyric Ring (Remix VFX)</SelectItem>
+                <SelectItem value="sparkles">Sparkles (Star Flares)</SelectItem>
+                <SelectItem value="eqTower">EQ Tower (LED Columns)</SelectItem>
+                <SelectItem value="hud">HUD (Mini EQ + Bar)</SelectItem>
+                <SelectItem value="ticker">Ticker (Scrolling Band)</SelectItem>
+                <SelectItem value="frame">Frame (Letterbox / Heart / Neon)</SelectItem>
               </SelectContent>
             </Select>
           </Row>
@@ -944,9 +978,9 @@ function ClipInspector({ clip }: { clip: TimelineClip }) {
               />
             </>
           ) : null}
-          {viz.preset === 'particles' ? (
+          {viz.preset === 'particles' || viz.preset === 'sparkles' ? (
             <NumRow
-              label="Particles"
+              label={viz.preset === 'sparkles' ? 'Sparkles' : 'Particles'}
               value={viz.particleCount}
               min={20}
               max={600}
@@ -963,6 +997,49 @@ function ClipInspector({ clip }: { clip: TimelineClip }) {
               step={0.05}
               onChange={(v) => updViz({ rotationSpeed: v })}
             />
+          ) : null}
+          {viz.preset === 'frame' ? (
+            <Row label="Style">
+              <Select value={viz.frameStyle ?? 'letterbox'} onValueChange={(v) => updViz({ frameStyle: v as VisualizerConfig['frameStyle'] })}>
+                <SelectTrigger aria-label="Frame style" className={cn('min-w-0 flex-1', selectTriggerCls)}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent className={selectContentCls}>
+                  <SelectItem value="letterbox">Letterbox bars</SelectItem>
+                  <SelectItem value="brackets">Corner brackets</SelectItem>
+                  <SelectItem value="square">Neon square</SelectItem>
+                  <SelectItem value="heart">Pulsing heart</SelectItem>
+                  <SelectItem value="beatBars">Glitch beat bars</SelectItem>
+                </SelectContent>
+              </Select>
+            </Row>
+          ) : null}
+          {viz.preset === 'sparkles' ? (
+            <Row label="Shape">
+              <Select value={viz.sparkShape ?? 'star'} onValueChange={(v) => updViz({ sparkShape: v as VisualizerConfig['sparkShape'] })}>
+                <SelectTrigger aria-label="Sparkle shape" className={cn('min-w-0 flex-1', selectTriggerCls)}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent className={selectContentCls}>
+                  <SelectItem value="star">Star flare</SelectItem>
+                  <SelectItem value="heart">Heart</SelectItem>
+                </SelectContent>
+              </Select>
+            </Row>
+          ) : null}
+          {viz.preset === 'ticker' ? (
+            <>
+              <Row label="Text">
+                <Input
+                  value={viz.ringText}
+                  onChange={(e) => updViz({ ringText: e.target.value })}
+                  aria-label="Ticker text"
+                  className="h-8 min-w-0 flex-1 border-zinc-800 bg-zinc-900 text-xs [@media(pointer:coarse)]:h-9"
+                />
+              </Row>
+              <NumRow label="Speed" value={viz.rotationSpeed} min={0.05} max={2} step={0.05} onChange={(v) => updViz({ rotationSpeed: v })} />
+              <Hint>First colour = band, second colour = text.</Hint>
+            </>
           ) : null}
           {viz.preset === 'lyricRing' ? (
             <>
@@ -1157,6 +1234,7 @@ function ClipInspector({ clip }: { clip: TimelineClip }) {
               <ColorSwatch ariaLabel="Gradient second color" value={text.gradientColor} onChange={(c) => updText({ gradientColor: c })} />
             ) : null}
           </Row>
+          <NumRow label="Glint" value={text.glint ?? 0} min={0} max={1} step={0.05} onChange={(v) => updText({ glint: v })} />
           <Row label="Stroke">
             <ColorSwatch ariaLabel="Stroke color" value={text.strokeColor} onChange={(c) => updText({ strokeColor: c })} />
             <span className="text-[10px] uppercase text-zinc-500">{text.strokeColor}</span>
@@ -1198,6 +1276,36 @@ function ClipInspector({ clip }: { clip: TimelineClip }) {
             unit="px"
             onChange={(v) => updText({ bgPadding: Math.round(v) })}
           />
+        </Section>
+      ) : null}
+
+      {/* 5b. Subject cutout */}
+      {canCutout ? (
+        <Section title="Cutout" icon={<Sparkles size={12} aria-hidden="true" />}>
+          <Row label="Remove BG">
+            <Switch checked={cutout.enabled} onCheckedChange={(v) => void toggleCutout(v)} aria-label="Remove background" />
+            <span className="text-[10px] text-zinc-500">
+              {cutout.enabled
+                ? cutoutStatus === 'loading'
+                  ? 'Loading model…'
+                  : cutoutStatus === 'error'
+                    ? 'Model failed to load'
+                    : 'Subject isolated'
+                : 'Off'}
+            </span>
+          </Row>
+          {cutout.enabled ? (
+            <>
+              <Row label="Invert">
+                <Switch checked={cutout.invert} onCheckedChange={(v) => updCutout({ invert: v })} aria-label="Invert cutout" />
+              </Row>
+              <NumRow label="Feather" value={cutout.feather} min={0} max={8} step={0.5} unit="px" onChange={(v) => updCutout({ feather: v })} />
+            </>
+          ) : null}
+          <Hint>
+            Runs on-device. To put a ring or text behind the subject: duplicate the clip on a lower track (no cutout),
+            keep the cutout copy on top, and place the visualizer/text track between them.
+          </Hint>
         </Section>
       ) : null}
 
@@ -1249,7 +1357,33 @@ function ClipInspector({ clip }: { clip: TimelineClip }) {
             </div>
           ) : null}
           <div className="space-y-2 rounded border border-zinc-800/70 bg-zinc-950/40 p-2">
+            <SubTitle>Beat FX (kick-driven)</SubTitle>
+            <NumRow label="Punch" value={fx.punch ?? 0} min={0} max={1} step={0.05} onChange={(v) => updateFX(clip.id, { punch: v })} />
+            {isVideo ? (
+              <>
+                <NumRow label="Flash" value={fx.flash ?? 0} min={0} max={1} step={0.05} onChange={(v) => updateFX(clip.id, { flash: v })} />
+                <NumRow label="RGB Split" value={fx.rgbSplit ?? 0} min={0} max={1} step={0.05} onChange={(v) => updateFX(clip.id, { rgbSplit: v })} />
+                <NumRow label="Fire Aura" value={fx.fireAura ?? 0} min={0} max={1} step={0.05} onChange={(v) => updateFX(clip.id, { fireAura: v })} />
+                <Hint>Fire Aura follows the subject's alpha: use with Cutout or a transparent PNG.</Hint>
+              </>
+            ) : null}
+          </div>
+          <div className="space-y-2 rounded border border-zinc-800/70 bg-zinc-950/40 p-2">
             <SubTitle>Color Grading</SubTitle>
+            <Row label="Look">
+              <Select value="" onValueChange={applyLook}>
+                <SelectTrigger aria-label="Color look preset" className={cn('min-w-0 flex-1', selectTriggerCls)}>
+                  <SelectValue placeholder="Apply a look…" />
+                </SelectTrigger>
+                <SelectContent className={selectContentCls}>
+                  {LOOKS.map((l) => (
+                    <SelectItem key={l.id} value={l.id}>
+                      {l.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Row>
             <NumRow
               label="Bright"
               value={fx.grade.brightness}

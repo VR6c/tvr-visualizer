@@ -59,7 +59,21 @@ export interface AudioDSP {
   filter?: SweepFilter;
 }
 
-export type VisualizerPreset = 'bars' | 'radial' | 'waveform' | 'particles' | 'mesh3d' | 'lyricRing';
+export type VisualizerPreset =
+  | 'bars'
+  | 'radial'
+  | 'waveform'
+  | 'particles'
+  | 'mesh3d'
+  | 'lyricRing'
+  | 'sparkles'
+  | 'eqTower'
+  | 'hud'
+  | 'ticker'
+  | 'frame';
+
+export type FrameStyle = 'letterbox' | 'brackets' | 'square' | 'heart' | 'beatBars';
+export type SparkShape = 'star' | 'heart';
 
 export type WaveStyle = 'line' | 'filled' | 'mirror';
 
@@ -97,6 +111,10 @@ export interface VisualizerConfig {
   ringSpikes: number;
   /** Lyric Ring preset: rising fire ember particles (0..1) */
   ringEmbers: number;
+  /** Frame preset: which overlay to draw */
+  frameStyle?: FrameStyle;
+  /** Sparkles preset: particle shape */
+  sparkShape?: SparkShape;
 }
 
 export interface TextConfig {
@@ -114,6 +132,8 @@ export interface TextConfig {
   bgPadding: number;
   gradient: boolean;
   gradientColor: string;
+  /** Chrome-title glint sweep with star flare (0..1, 0 = off) */
+  glint?: number;
 }
 
 export interface ColorGrade {
@@ -134,6 +154,32 @@ export interface ClipFX {
   shake: number;
   shakeAudioGate: number;
   grade: ColorGrade;
+  /** Beat-driven zoom punch (0..1) */
+  punch?: number;
+  /** Beat-driven white flash (0..1) */
+  flash?: number;
+  /** Beat-driven RGB split (0..1) */
+  rgbSplit?: number;
+  /** Audio-reactive flame aura around the subject silhouette (0..1) */
+  fireAura?: number;
+  /** Two-tone wash used by look presets (media clips) */
+  tint?: ColorTint;
+}
+
+export interface ColorTint {
+  /** Color washed over the shadows (bottom of the frame) */
+  from: string;
+  /** Color washed over the highlights (top of the frame) */
+  to: string;
+  amount: number;
+}
+
+/** In-browser subject segmentation (alpha matte) for image/video clips. */
+export interface CutoutConfig {
+  enabled: boolean;
+  invert: boolean;
+  /** Edge softness in source pixels (0..8) */
+  feather: number;
 }
 
 export interface AudioReactiveBinding {
@@ -211,6 +257,7 @@ export interface TimelineClip {
   text?: TextConfig;
   fx?: ClipFX;
   audioReactive?: AudioReactiveBinding;
+  cutout?: CutoutConfig;
   /** Transition applied when this clip appears (start of the clip). */
   transitionIn?: ClipTransition;
   /** Transition applied when this clip disappears (end of the clip). */
@@ -316,6 +363,8 @@ export const DEFAULT_VISUALIZER: VisualizerConfig = {
   ringEmbers: 0.5,
 };
 
+export const DEFAULT_CUTOUT: CutoutConfig = { enabled: false, invert: false, feather: 1.5 };
+
 export const DEFAULT_TEXT: TextConfig = {
   content: 'Double-click to edit',
   fontFamily: 'geist-sans',
@@ -331,6 +380,7 @@ export const DEFAULT_TEXT: TextConfig = {
   bgPadding: 12,
   gradient: false,
   gradientColor: '#e879f9',
+  glint: 0,
 };
 
 export const DEFAULT_GRADE: ColorGrade = {
@@ -417,7 +467,14 @@ export function evalKeyframed(kv: KeyframedValue | undefined, tSec: number): num
   if (!kv) return 0;
   const kfs = kv.keyframes;
   if (!kfs || kfs.length === 0) return kv.defaultValue;
-  const sorted = [...kfs].sort((a, b) => a.timeSec - b.timeSec);
+  // Keyframes are normally already ordered; only copy + sort when they are not (this runs every frame)
+  let sorted = kfs;
+  for (let i = 1; i < kfs.length; i++) {
+    if (kfs[i].timeSec < kfs[i - 1].timeSec) {
+      sorted = [...kfs].sort((a, b) => a.timeSec - b.timeSec);
+      break;
+    }
+  }
   if (tSec <= sorted[0].timeSec) return sorted[0].value;
   const last = sorted[sorted.length - 1];
   if (tSec >= last.timeSec) return last.value;

@@ -12,6 +12,13 @@ import { Asset, EQ_BAND_FREQS, TimelineClip } from './types';
  * band isolation (minHz/maxHz) is applied when reading bins, so it never
  * alters the audible master output (FR-4.2).
  */
+export interface SpectrumOverride {
+  freq: Uint8Array;
+  time: Uint8Array;
+  fftSize: number;
+  sampleRate: number;
+}
+
 class AudioEngineImpl {
   ctx: AudioContext | null = null;
   masterGain: GainNode | null = null;
@@ -28,6 +35,11 @@ class AudioEngineImpl {
   private playStartTime = 0; // ctx.currentTime when playback started
   private playOffset = 0; // project time at playback start
   private clockRunning = false; // transport clock; independent of whether any audio source is scheduled
+  /** Offline export: spectrum/waveform computed from the rendered mix instead of the live analyser */
+  private override: SpectrumOverride | null = null;
+  private freqStamp = -1;
+  private timeStamp = -1;
+  private energyCache = new Map<number, Map<number, number>>();
 
   async ensureCtx(): Promise<AudioContext> {
     if (!this.ctx) {
@@ -151,7 +163,23 @@ class AudioEngineImpl {
     this.playStartTime = now;
     this.playOffset = fromSec;
     this.clockRunning = true;
+    this.scheduleOn(this.ctx, this.masterGain, now, fromSec, clips, assets, this.activeSources);
+  }
 
+  /**
+   * Builds the per-clip graph (pitch -> EQ -> sweep filter -> fades) on any AudioContext.
+   * Shared by live playback and the offline export mixdown so both sound identical.
+   */
+  private scheduleOn(
+    ctx: BaseAudioContext,
+    dest: AudioNode,
+    now: number,
+    fromSec: number,
+    clips: TimelineClip[],
+    assets: Asset[],
+    sources: AudioBufferSourceNode[],
+    lookaheadSec = 600
+  ) {
     for (const clip of clips) {
       const asset = assets.find((a) => a.id === clip.assetId);
       if (!asset) continue;
@@ -161,9 +189,9 @@ class AudioEngineImpl {
       const track = null; // track mute handled by caller filtering
       void track;
       if (clip.startSec + clip.durationSec <= fromSec + 0.001) continue;
-      if (clip.startSec > fromSec + 600) continue; // don't schedule way-ahead clips
+      if (clip.startSec > fromSec + lookaheadSec) continue; // live playback only: don't schedule way-ahead clips
 
-      const source = this.ctx.createBufferSource();
+      const source = ctx.createBufferSource();
       source.buffer = buffer;
       source.playbackRate.value = clip.speed || 1;
 
@@ -173,7 +201,7 @@ class AudioEngineImpl {
       const semis = clip.dsp?.pitchSemitones ?? 0;
       if (Math.abs(semis) > 0.01) {
         try {
-          const pitchNode = new AudioWorkletNode(this.ctx, 'tvr-pitch-shifter', {
+          const pitchNode = new AudioWorkletNode(ctx, 'tvr-pitch-shifter', {
             processorOptions: { semitones: semis },
           });
           node.connect(pitchNode);
@@ -189,7 +217,7 @@ class AudioEngineImpl {
         for (let i = 0; i < dsp.eqBands.length; i++) {
           const band = dsp.eqBands[i];
           if (Math.abs(band.gainDb) < 0.05) continue;
-          const bq = this.ctx.createBiquadFilter();
+          const bq = ctx.createBiquadFilter();
           bq.type = 'peaking';
           bq.frequency.value = EQ_BAND_FREQS[i] ?? band.freq;
           bq.Q.value = band.q || 1;
@@ -201,7 +229,7 @@ class AudioEngineImpl {
 
       // Sweep filter with keyframed cutoff (FR-3.3)
       if (dsp?.filter && dsp.filter.cutoffHz) {
-        const bq = this.ctx.createBiquadFilter();
+        const bq = ctx.createBiquadFilter();
         bq.type = dsp.filter.type;
         bq.Q.value = dsp.filter.q || 1;
         const kv = dsp.filter.cutoffHz;
@@ -235,7 +263,7 @@ class AudioEngineImpl {
       }
 
       // Clip gain with fades (FR-3.1)
-      const gainNode = this.ctx.createGain();
+      const gainNode = ctx.createGain();
       const dbToGain = (db: number) => Math.pow(10, db / 20);
       const baseGain = dbToGain(dsp?.gainDb ?? 0);
       const clipEnd = clip.startSec + clip.durationSec;
@@ -267,7 +295,7 @@ class AudioEngineImpl {
       }
 
       node.connect(gainNode);
-      gainNode.connect(this.masterGain);
+      gainNode.connect(dest);
       source.start(startAt, sourceOffset, Math.max(0.01, playDurSource));
       source.addEventListener('ended', () => {
         try {
@@ -276,51 +304,106 @@ class AudioEngineImpl {
           /* noop */
         }
       });
-      this.activeSources.push(source);
+      sources.push(source);
     }
   }
 
   /* ------------------------------ FFT ------------------------------ */
 
+  /** Grow-only: several visualizers with different fftSize would otherwise reallocate the analyser every frame. */
   ensureAnalyser(fftSize: number) {
-    if (this.analyser && this.analyser.fftSize !== fftSize) {
-      this.analyser.fftSize = Math.max(512, Math.min(8192, fftSize));
+    if (this.override || !this.analyser) return;
+    const want = Math.max(512, Math.min(8192, fftSize));
+    if (want > this.analyser.fftSize) {
+      this.analyser.fftSize = want;
       this.freqData = new Uint8Array(this.analyser.frequencyBinCount);
       this.timeData = new Uint8Array(this.analyser.fftSize);
+      this.freqStamp = -1;
+      this.timeStamp = -1;
     }
   }
 
+  /** Offline export feeds spectrum/waveform from the rendered mix; pass null to return to the live analyser. */
+  setSpectrumOverride(o: SpectrumOverride | null) {
+    this.override = o;
+    this.energyCache.clear();
+  }
+
+  analyserSize(): number {
+    return this.override?.fftSize ?? this.analyser?.fftSize ?? 4096;
+  }
+
+  /** Reads are cached for ~one frame: every clip/effect asking for the FFT shares a single analyser read. */
   getFreqData(): Uint8Array | null {
+    if (this.override) return this.override.freq;
     if (!this.analyser) return null;
-    this.analyser.getByteFrequencyData(this.freqData);
+    const now = performance.now();
+    if (now - this.freqStamp > 3) {
+      this.analyser.getByteFrequencyData(this.freqData);
+      this.freqStamp = now;
+      this.energyCache.clear();
+    }
     return this.freqData;
   }
 
   getTimeData(): Uint8Array | null {
+    if (this.override) return this.override.time;
     if (!this.analyser) return null;
-    this.analyser.getByteTimeDomainData(this.timeData);
+    const now = performance.now();
+    if (now - this.timeStamp > 3) {
+      this.analyser.getByteTimeDomainData(this.timeData);
+      this.timeStamp = now;
+    }
     return this.timeData;
   }
 
   sampleHz(): number {
-    return this.ctx?.sampleRate ?? 48000;
+    return this.override?.sampleRate ?? this.ctx?.sampleRate ?? 48000;
   }
 
   binHz(): number {
-    return this.sampleHz() / (this.analyser?.fftSize ?? 4096);
+    return this.sampleHz() / this.analyserSize();
   }
 
   /** Average normalized energy (0..1) in a frequency band - used for audio-reactive bindings. */
   bandEnergy(minHz: number, maxHz: number): number {
     const data = this.getFreqData();
     if (!data) return 0;
+    let byMax = this.energyCache.get(minHz);
+    if (!byMax) this.energyCache.set(minHz, (byMax = new Map()));
+    const cached = byMax.get(maxHz);
+    if (cached !== undefined) return cached;
     const binW = this.binHz();
     const from = Math.max(0, Math.floor(minHz / binW));
     const to = Math.min(data.length - 1, Math.ceil(maxHz / binW));
     let sum = 0;
     for (let i = from; i <= to; i++) sum += data[i];
-    return sum / Math.max(1, to - from + 1) / 255;
+    const e = sum / Math.max(1, to - from + 1) / 255;
+    byMax.set(maxHz, e);
+    return e;
   }
+
+  /**
+   * Offline mixdown of every audio-bearing clip through the same graph as live playback.
+   * Resolves a stereo AudioBuffer covering [0, durationSec].
+   */
+  async renderMix(clips: TimelineClip[], assets: Asset[], durationSec: number, masterVolume: number, sampleRate = 48000): Promise<AudioBuffer> {
+    const frames = Math.max(1, Math.ceil(durationSec * sampleRate));
+    const off = new OfflineAudioContext(2, frames, sampleRate);
+    if (clips.some((c) => Math.abs(c.dsp?.pitchSemitones ?? 0) > 0.01)) {
+      try {
+        await off.audioWorklet.addModule('/pitch-worklet.js');
+      } catch {
+        /* pitch skipped when worklets are unavailable */
+      }
+    }
+    const master = off.createGain();
+    master.gain.value = 0.9 * masterVolume;
+    master.connect(off.destination);
+    this.scheduleOn(off, master, 0, 0, clips, assets, [], Infinity);
+    return off.startRendering();
+  }
+
 }
 
 function clipLocalAbs(clip: TimelineClip, offsetSec: number): number {

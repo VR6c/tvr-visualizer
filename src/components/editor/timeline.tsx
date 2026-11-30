@@ -100,6 +100,11 @@ const PRESET_LABELS: Record<VisualizerPreset, string> = {
   particles: 'Particles',
   mesh3d: '3D Mesh',
   lyricRing: 'Lyric Ring',
+  sparkles: 'Sparkles',
+  eqTower: 'EQ Tower',
+  hud: 'HUD',
+  ticker: 'Ticker',
+  frame: 'Frame',
 };
 
 const EMPTY_PEAKS: number[] = [];
