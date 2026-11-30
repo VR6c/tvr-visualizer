@@ -45,7 +45,7 @@ export default function PreviewCanvas() {
 
   const startPlayback = useCallback(async () => {
     const store = useEditor.getState();
-    const ctx = await AudioEngine.ensureCtx();
+    await AudioEngine.ensureCtx();
     await AudioEngine.ensureWorklet();
     AudioEngine.setMasterVolume(store.masterVolume);
     let from = store.playhead;

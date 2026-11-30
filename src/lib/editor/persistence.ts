@@ -13,11 +13,6 @@ import { Asset, Project } from './types';
 const DB_NAME = 'tvr-visualizer';
 const DB_VERSION = 1;
 
-interface TVRDB {
-  projects: { key: string; value: { id: string; name: string; data: string; updatedAt: number } };
-  blobs: { key: string; value: Blob };
-}
-
 let dbPromise: Promise<IDBPDatabase> | null = null;
 
 function getDB() {

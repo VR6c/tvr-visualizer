@@ -262,7 +262,7 @@ function smoothValues(st: ClipRenderState, target: Float32Array, smoothing: numb
 }
 
 export function renderVisualizer(ctx: CanvasRenderingContext2D, w: number, h: number, frame: VisualizerFrame) {
-  const { cfg, clipId, energy, dt, t } = frame;
+  const { cfg, clipId, energy, dt } = frame;
   if (!frame.freqData) return;
   const st = getState(clipId);
   st.rotation += cfg.rotationSpeed * dt * (1 + energy * 2);
@@ -1012,7 +1012,7 @@ function renderMesh3D(ctx: CanvasRenderingContext2D, w: number, h: number, frame
  * every detected beat and rising fire embers. Fully audio-reactive.
  */
 function renderLyricRing(ctx: CanvasRenderingContext2D, w: number, h: number, frame: VisualizerFrame, st: ClipRenderState) {
-  const { cfg, dt, energy } = frame;
+  const { cfg, dt } = frame;
   const colors = cfg.colors;
   const cx = w / 2;
   const cy = h / 2;

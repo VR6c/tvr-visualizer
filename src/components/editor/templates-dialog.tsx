@@ -50,15 +50,16 @@ function TemplatePreview({
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [built, setBuilt] = useState<{ project: Project; assets: Asset[] } | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [settledKey, setSettledKey] = useState<string | null>(null);
 
   const def = TEMPLATES.find((t) => t.id === templateId) ?? TEMPLATES[0];
   const fileKey = def.slots.map((s) => files[s]?.name ?? '').join('|');
+  const buildKey = [templateId, fileKey, title, subtitle, orientation].join('\u0000');
+  const loading = settledKey !== buildKey;
 
   // Rebuild (debounced) whenever the template or its inputs change
   useEffect(() => {
     let cancelled = false;
-    setLoading(true);
     const timer = setTimeout(async () => {
       try {
         const used: Files = {};
@@ -68,15 +69,14 @@ function TemplatePreview({
       } catch (err) {
         console.error(err);
       } finally {
-        if (!cancelled) setLoading(false);
+        if (!cancelled) setSettledKey(buildKey);
       }
     }, 250);
     return () => {
       cancelled = true;
       clearTimeout(timer);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [templateId, fileKey, title, subtitle, orientation]);
+  }, [buildKey]);
 
   // Draw, and keep redrawing while video frames / cutout mattes are still loading
   useEffect(() => {

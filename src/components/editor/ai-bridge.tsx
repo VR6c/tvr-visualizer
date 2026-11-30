@@ -43,12 +43,17 @@ export default function AIBridgePanel() {
   const cleanBase = baseUrl.replace(/\/+$/, '');
   const selected = audioAssets.find((a) => a.id === selectedAssetId) ?? audioAssets[0];
 
+  const [checkedUrl, setCheckedUrl] = useState(cleanBase);
+  if (checkedUrl !== cleanBase) {
+    setCheckedUrl(cleanBase);
+    setStatus('unknown');
+  }
+
   // Health check: degrade gracefully - most sandboxes will block this and show Offline.
   useEffect(() => {
     let active = true;
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 2000);
-    setStatus('unknown');
     fetch(`${cleanBase}/health`, { signal: ctrl.signal })
       .then((res) => {
         if (active) setStatus(res.ok ? 'online' : 'offline');

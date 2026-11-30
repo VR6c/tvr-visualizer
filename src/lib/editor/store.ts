@@ -206,19 +206,6 @@ function cloneKV(kv: KeyframedValue): KeyframedValue {
   return { defaultValue: kv.defaultValue, keyframes: kv.keyframes.map((k) => ({ ...k })) };
 }
 
-function cloneTransform(t: Transform): Transform {
-  return {
-    x: cloneKV(t.x),
-    y: cloneKV(t.y),
-    scale: cloneKV(t.scale),
-    rotation: cloneKV(t.rotation),
-    opacity: cloneKV(t.opacity),
-    flipH: t.flipH,
-    flipV: t.flipV,
-    crop: t.crop,
-  };
-}
-
 function touch(project: Project): Project {
   return { ...project, updatedAt: Date.now() };
 }

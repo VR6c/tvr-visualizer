@@ -96,7 +96,7 @@ function exportRealtime(
     const audioTracks = AudioEngine.streamDest?.stream.getAudioTracks() ?? [];
     const combined = new MediaStream([...videoStream.getVideoTracks(), ...audioTracks]);
 
-    const { mime, ext } = pickMimeType(settings.container);
+    const { mime } = pickMimeType(settings.container);
     const recorder = new MediaRecorder(combined, {
       ...(mime ? { mimeType: mime } : {}),
       videoBitsPerSecond: settings.bitrateMbps * 1_000_000,

@@ -598,7 +598,9 @@ export default function Timeline() {
   // Compact track headers on compact phones; full 176px headers on tablet/desktop panels.
   const headerW = isCompactViewport ? HEADER_W_MOBILE : HEADER_W;
   const headerWRef = useRef(headerW);
-  headerWRef.current = headerW;
+  useEffect(() => {
+    headerWRef.current = headerW;
+  }, [headerW]);
 
   const project = useEditor((s) => s.project);
   const assets = useEditor((s) => s.assets);

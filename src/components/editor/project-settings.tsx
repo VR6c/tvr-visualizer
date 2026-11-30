@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import {
   AlertDialog,
@@ -56,14 +56,18 @@ export default function ProjectSettings() {
   const [hText, setHText] = useState(String(height));
   const [durText, setDurText] = useState(String(durationSec));
 
-  useEffect(() => {
+  const [syncedSize, setSyncedSize] = useState({ width, height });
+  if (syncedSize.width !== width || syncedSize.height !== height) {
+    setSyncedSize({ width, height });
     setWText(String(width));
     setHText(String(height));
-  }, [width, height]);
+  }
 
-  useEffect(() => {
+  const [syncedDuration, setSyncedDuration] = useState(durationSec);
+  if (syncedDuration !== durationSec) {
+    setSyncedDuration(durationSec);
     setDurText(String(durationSec));
-  }, [durationSec]);
+  }
 
   const activePreset = ASPECT_PRESETS.find((p) => p.w === width && p.h === height);
 

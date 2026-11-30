@@ -103,13 +103,13 @@ npm run lint
 ├── src/
 │   ├── app/                      # Next.js App Router entry (client-only studio)
 │   ├── components/
-│   │   ├── editor/               # Timeline, Preview, MediaBin, Inspector, Export, AI Bridge
-│   │   └── ui/                   # shadcn/ui primitives
+│   │   ├── editor/               # Timeline, Preview, MediaBin, Inspector (+ inspector-fields), Export, AI Bridge
+│   │   └── ui/                   # shadcn/ui primitives actually in use
 │   ├── hooks/                    # Viewport mode & UI hooks
 │   └── lib/
 │       └── editor/               # Store, AudioEngine, Compositor, Visualizers, Exporter, IDB persistence
-├── upload/
-│   └── software_requirements_specification_srs (2).txt
+├── docs/
+│   └── software-requirements-spec.txt
 ├── next.config.ts                # Static export configuration (`output: "export"`)
 └── package.json
 ```
