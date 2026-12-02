@@ -8,15 +8,6 @@ import { OfflineSpectrum } from './offline-audio';
 import { prepareCutout } from './cutout';
 import { useEditor } from './store';
 
-/**
- * Export pipeline (FR-6), two paths:
- *  1. Offline (WebCodecs): frames are rendered one by one, deterministically, as fast as the machine allows;
- *     the audio is mixed offline and the FFT for visualizers is computed from that mix. Output is muxed
- *     to MP4 (H.264 + AAC) or WebM (VP9 + Opus).
- *  2. Real-time fallback (MediaRecorder) for browsers without WebCodecs: renders while the mix plays.
- * Progress + cancellation (FR-6.3) are supported by both.
- */
-
 export interface ExportHandle {
   cancel: () => void;
   promise: Promise<Blob | null>;
@@ -29,13 +20,13 @@ function pickMimeType(container: ExportSettings['container']): { mime: string; e
       : container === 'mp4'
         ? ['video/mp4;codecs=avc1.64001f,mp4a.40.2', 'video/mp4;codecs=avc1,mp4a.40.2', 'video/mp4']
         : [
-            'video/mp4;codecs=avc1.64001f,mp4a.40.2',
-            'video/mp4;codecs=avc1,mp4a.40.2',
-            'video/mp4',
-            'video/webm;codecs=vp9,opus',
-            'video/webm;codecs=vp8,opus',
-            'video/webm',
-          ];
+          'video/mp4;codecs=avc1.64001f,mp4a.40.2',
+          'video/mp4;codecs=avc1,mp4a.40.2',
+          'video/mp4',
+          'video/webm;codecs=vp9,opus',
+          'video/webm;codecs=vp8,opus',
+          'video/webm',
+        ];
   for (const mime of candidates) {
     if (typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(mime)) {
       return { mime, ext: mime.startsWith('video/mp4') ? 'mp4' : 'webm' };
@@ -217,6 +208,23 @@ function yieldNow(): Promise<void> {
   });
 }
 
+/**
+ * Some Safari builds emit AAC wrapped in ADTS headers even when raw AAC is requested. MP4 needs raw frames,
+ * otherwise players decode the track as silence.
+ */
+function stripAdts(chunk: EncodedAudioChunk): EncodedAudioChunk {
+  const data = new Uint8Array(chunk.byteLength);
+  chunk.copyTo(data);
+  if (data.length < 7 || data[0] !== 0xff || (data[1] & 0xf0) !== 0xf0) return chunk;
+  const headerLen = data[1] & 0x01 ? 7 : 9; // protection_absent=1 -> no CRC
+  return new EncodedAudioChunk({
+    type: chunk.type,
+    timestamp: chunk.timestamp,
+    duration: chunk.duration ?? undefined,
+    data: data.subarray(headerLen),
+  });
+}
+
 function webCodecsAvailable(): boolean {
   return (
     typeof VideoEncoder !== 'undefined' &&
@@ -383,6 +391,10 @@ async function exportOffline(
     .flatMap((tr) => tr.clips);
   const mix = await AudioEngine.renderMix(audioClips, assets, duration, store.masterVolume, sampleRate);
   if (isCancelled()) return null;
+  const hasAudioSource = audioClips.some((c) => AudioEngine.getBuffer(c.assetId ?? '') !== undefined);
+  if (audioClips.some((c) => c.assetId && (c.type === 'audio' || c.type === 'video')) && !hasAudioSource) {
+    console.warn('[export] audio clips exist but none have a decoded buffer; the export will be silent');
+  }
   const spectrum = new OfflineSpectrum(mix, 4096);
   report(0.03);
 
@@ -452,12 +464,18 @@ async function exportOffline(
     latencyMode: 'quality',
   });
   const aenc = new AudioEncoder({
-    output: (chunk, meta) => addAudio(chunk, meta),
+    output: (chunk, meta) => addAudio(plan.container === 'mp4' ? stripAdts(chunk) : chunk, meta),
     error: (e) => {
       failure.error = e instanceof Error ? e : new Error(String(e));
     },
   });
-  aenc.configure({ codec: plan.audio, numberOfChannels: 2, sampleRate, bitrate: 192_000 });
+  aenc.configure({
+    codec: plan.audio,
+    numberOfChannels: 2,
+    sampleRate,
+    bitrate: 192_000,
+    ...(plan.container === 'mp4' ? { aac: { format: 'aac' } } : {}),
+  } as AudioEncoderConfig);
 
   const closeAll = () => {
     for (const enc of [venc, aenc]) {
